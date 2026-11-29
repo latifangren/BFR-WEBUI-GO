@@ -25,6 +25,7 @@
     Info,
     MessageSquare,
     Box,
+    Package,
     HardDriveDownload,
   } from '@lucide/svelte'
   import { navigationStore, AVAILABLE_TABS, type TabItem } from '../../stores/navigation.svelte'
@@ -44,6 +45,7 @@
     power: Power,
     charger: BatteryCharging,
     modules: Box,
+    apps: Package,
     partitions: HardDriveDownload,
     terminal: Terminal,
     ssh: Terminal,

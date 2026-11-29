@@ -43,6 +43,22 @@ func registerSystemRoutes(rc *routeContext) {
 	rc.mux.HandleFunc("/api/partitions/backup/delete", rc.wrap(HandleDeleteBackup, true))
 	rc.mux.HandleFunc("/api/partitions/flash", rc.wrap(HandleFlashPartition, true))
 
+	// Android App Manager URLs (Fase 0 read-only + Fase 1 per-app actions)
+	rc.mux.HandleFunc("/api/apps/list", rc.wrap(HandleAppsList, true))
+	rc.mux.HandleFunc("/api/apps/detail", rc.wrap(HandleAppsDetail, true))
+	rc.mux.HandleFunc("/api/apps/processes", rc.wrap(HandleAppsProcesses, true))
+	rc.mux.HandleFunc("/api/apps/capabilities", rc.wrap(HandleAppsCapabilities, true))
+	rc.mux.HandleFunc("/api/apps/install", rc.wrap(HandleAppsInstall, true))
+	rc.mux.HandleFunc("/api/apps/jobs", rc.wrap(HandleAppsJob, true))
+	rc.mux.HandleFunc("/api/apps/uninstall", rc.wrap(HandleAppsUninstall, true))
+	rc.mux.HandleFunc("/api/apps/disable", rc.wrap(HandleAppsDisable, true))
+	rc.mux.HandleFunc("/api/apps/enable", rc.wrap(HandleAppsEnable, true))
+	rc.mux.HandleFunc("/api/apps/force-stop", rc.wrap(HandleAppsForceStop, true))
+	rc.mux.HandleFunc("/api/apps/launch", rc.wrap(HandleAppsLaunch, true))
+	rc.mux.HandleFunc("/api/apps/clear-cache", rc.wrap(HandleAppsClearCache, true))
+	rc.mux.HandleFunc("/api/apps/clear-data", rc.wrap(HandleAppsClearData, true))
+	rc.mux.HandleFunc("/api/apps/backup", rc.wrap(HandleAppsBackup, true))
+
 	// Theme Wallpaper URLs (list/file stay public so the login screen can preview
 	// wallpapers; upload/delete require authentication to prevent disk-fill abuse)
 	rc.mux.HandleFunc("/api/theme/wallpapers", rc.wrap(HandleThemeWallpapers, false))

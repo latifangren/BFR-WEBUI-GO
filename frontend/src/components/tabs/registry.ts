@@ -46,6 +46,7 @@ export const TAB_LOADERS: Record<string, TabLoader> = {
   about: () => import('./about/TabAbout.svelte'),
   ssh: () => import('./ssh/TabSSH.svelte'),
   modules: () => import('./modules/TabModules.svelte'),
+  apps: () => import('./apps/TabApps.svelte'),
   partitions: () => import('./partitions/TabPartitions.svelte'),
   sms: () => import('./sms/TabSMS.svelte'),
 }

@@ -59,7 +59,7 @@ export const NAV_CATEGORIES: NavCategoryGroup[] = [
       'tunnel',
     ],
   },
-  { id: 'system', label: 'System', icon: 'Cpu', tabs: ['power', 'charger', 'modules', 'partitions'] },
+  { id: 'system', label: 'System', icon: 'Cpu', tabs: ['power', 'charger', 'modules', 'apps', 'partitions'] },
   { id: 'tools', label: 'Tools', icon: 'Wrench', tabs: ['terminal', 'ssh', 'scrcpy', 'files', 'logs', 'nas', 'speedtest', 'tools', 'telegram'] },
 ]
 
@@ -78,6 +78,7 @@ const RAW_TABS: TabItem[] = [
   { id: 'power', label: 'Power', icon: 'Power', category: 'system', badge: 'PWR', badgeColor: 'peach' },
   { id: 'charger', label: 'Charger', icon: 'BatteryCharging', category: 'system', badge: 'BATT', badgeColor: 'mint' },
   { id: 'modules', label: 'Modules', icon: 'Box', category: 'system', badge: 'ROOT', badgeColor: 'yellow' },
+  { id: 'apps', label: 'Apps', icon: 'Package', category: 'system', badge: 'APK', badgeColor: 'mint' },
   { id: 'partitions', label: 'Partitions', icon: 'HardDriveDownload', category: 'system', badge: 'BLOCK', badgeColor: 'ice' },
   { id: 'terminal', label: 'Terminal', icon: 'Terminal', category: 'tools', badge: 'PTY', badgeColor: 'peach' },
   { id: 'ssh', label: 'SSH', icon: 'Terminal', category: 'tools', badge: 'SSH', badgeColor: 'peach' },

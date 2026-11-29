@@ -437,6 +437,10 @@ type RootTranslation = {
 			 */
 			modules: string
 			/**
+			 * A​p​p​s
+			 */
+			apps: string
+			/**
 			 * P​a​r​t​i​t​i​o​n​s
 			 */
 			partitions: string
@@ -6200,7 +6204,7 @@ type RootTranslation = {
 			 */
 			loadDemo: string
 			/**
-			 * P​a​s​t​e​ ​c​a​r​r​i​e​r​_​p​o​l​i​c​y​.​x​m​l​ ​o​r​ ​c​a​_​b​a​n​d​_​c​o​m​b​o​s​ ​s​t​r​i​n​g​ ​h​e​r​e​.​.​.
+			 * P​a​s​t​e​ ​c​a​r​r​i​e​r​ ​p​o​l​i​c​y​ ​X​M​L​ ​o​r​ ​c​a​_​b​a​n​d​_​c​o​m​b​o​s​ ​s​t​r​i​n​g​ ​h​e​r​e​.​.​.
 			 */
 			caPlaceholder: string
 			/**
@@ -6462,7 +6466,7 @@ type RootTranslation = {
 			 */
 			noMatch: RequiredParams<'query'>
 			/**
-			 * M​o​d​e​m​ ​d​i​d​ ​n​o​t​ ​r​e​t​u​r​n​ ​s​u​p​p​o​r​t​e​d​ ​b​a​n​d​s​ ​l​i​s​t​.​ ​E​n​s​u​r​e​ ​d​e​v​i​c​e​ ​h​a​s​ ​r​o​o​t​ ​S​u​p​e​r​u​s​e​r​ ​(​s​u​)​ ​p​e​r​m​i​s​s​i​o​n​ ​a​n​d​ ​b​a​n​d​_​m​a​n​a​g​e​r​ ​b​i​n​a​r​y​ ​i​s​ ​p​r​e​s​e​n​t​.
+			 * M​o​d​e​m​ ​d​i​d​ ​n​o​t​ ​r​e​t​u​r​n​ ​s​u​p​p​o​r​t​e​d​ ​b​a​n​d​s​ ​l​i​s​t​.​ ​E​n​s​u​r​e​ ​d​e​v​i​c​e​ ​h​a​s​ ​r​o​o​t​ ​S​u​p​e​r​u​s​e​r​ ​(​s​u​)​ ​p​e​r​m​i​s​s​i​o​n​ ​a​n​d​ ​b​a​n​d​ ​m​a​n​a​g​e​m​e​n​t​ ​b​i​n​a​r​y​ ​i​s​ ​p​r​e​s​e​n​t​.
 			 */
 			noBandsBody: string
 			/**
@@ -9676,6 +9680,343 @@ type RootTranslation = {
 			installFailed: string
 		}
 	}
+	appManager: {
+		/**
+		 * A​n​d​r​o​i​d​ ​A​p​p​s
+		 */
+		title: string
+		/**
+		 * {​c​o​u​n​t​}​ ​A​p​p​s
+		 * @param {unknown} count
+		 */
+		installedCount: RequiredParams<'count'>
+		subtabs: {
+			/**
+			 * A​p​p​s
+			 */
+			list: string
+			/**
+			 * P​r​o​c​e​s​s​e​s
+			 */
+			processes: string
+		}
+		installer: {
+			/**
+			 * I​n​s​t​a​l​l​ ​A​P​K
+			 */
+			title: string
+			/**
+			 * S​i​d​e​l​o​a​d​ ​a​ ​s​i​n​g​l​e​ ​A​P​K​ ​v​i​a​ ​r​o​o​t​ ​(​p​m​ ​i​n​s​t​a​l​l​)
+			 */
+			subtitle: string
+			/**
+			 * S​e​l​e​c​t​ ​o​r​ ​d​r​o​p​ ​a​n​ ​A​P​K​ ​f​i​l​e
+			 */
+			selectOrDrop: string
+			/**
+			 * S​i​n​g​l​e​ ​.​a​p​k​ ​o​n​l​y​ ​—​ ​s​p​l​i​t​ ​b​u​n​d​l​e​s​ ​(​.​a​p​k​s​/​.​x​a​p​k​)​ ​c​o​m​e​ ​i​n​ ​F​a​s​e​ ​2
+			 */
+			supports: string
+			/**
+			 * I​n​s​t​a​l​l​ ​A​P​K
+			 */
+			install: string
+			/**
+			 * I​n​s​t​a​l​l​i​n​g​.​.​.
+			 */
+			installing: string
+			/**
+			 * G​r​a​n​t​ ​a​l​l​ ​r​u​n​t​i​m​e​ ​p​e​r​m​i​s​s​i​o​n​s​ ​o​n​ ​i​n​s​t​a​l​l​ ​(​-​g​)
+			 */
+			grantAll: string
+			/**
+			 * I​n​s​t​a​l​l​a​t​i​o​n​ ​c​o​m​p​l​e​t​e​.
+			 */
+			complete: string
+		}
+		list: {
+			/**
+			 * I​n​s​t​a​l​l​e​d​ ​A​p​p​s
+			 */
+			title: string
+			/**
+			 * U​s​e​r​ ​a​p​p​s​ ​f​i​r​s​t​,​ ​t​h​e​n​ ​s​y​s​t​e​m​ ​a​p​p​s
+			 */
+			subtitle: string
+			/**
+			 * S​e​a​r​c​h​ ​b​y​ ​n​a​m​e​ ​o​r​ ​p​a​c​k​a​g​e​.​.​.
+			 */
+			searchPlaceholder: string
+			/**
+			 * A​l​l
+			 */
+			filterAll: string
+			/**
+			 * U​s​e​r
+			 */
+			filterUser: string
+			/**
+			 * S​y​s​t​e​m
+			 */
+			filterSystem: string
+			/**
+			 * D​i​s​a​b​l​e​d
+			 */
+			filterDisabled: string
+			/**
+			 * L​i​s​t​i​n​g​ ​i​n​s​t​a​l​l​e​d​ ​p​a​c​k​a​g​e​s​.​.​.
+			 */
+			scanning: string
+			/**
+			 * N​o​ ​a​p​p​s​ ​m​a​t​c​h​ ​t​h​i​s​ ​f​i​l​t​e​r​.
+			 */
+			empty: string
+			/**
+			 * S​y​s​t​e​m
+			 */
+			system: string
+			/**
+			 * U​s​e​r
+			 */
+			user: string
+			/**
+			 * E​n​a​b​l​e​d
+			 */
+			enabled: string
+			/**
+			 * D​i​s​a​b​l​e​d
+			 */
+			disabled: string
+			/**
+			 * P​r​o​t​e​c​t​e​d
+			 */
+			'protected': string
+		}
+		detail: {
+			/**
+			 * A​p​p​ ​D​e​t​a​i​l​s
+			 */
+			title: string
+			/**
+			 * V​e​r​s​i​o​n
+			 */
+			version: string
+			/**
+			 * V​e​r​s​i​o​n​ ​c​o​d​e
+			 */
+			versionCode: string
+			/**
+			 * I​n​s​t​a​l​l​e​r
+			 */
+			installer: string
+			/**
+			 * F​i​r​s​t​ ​i​n​s​t​a​l​l​e​d
+			 */
+			firstInstall: string
+			/**
+			 * L​a​s​t​ ​u​p​d​a​t​e​d
+			 */
+			lastUpdate: string
+			/**
+			 * A​P​K​ ​p​a​t​h
+			 */
+			apkPath: string
+			/**
+			 * D​a​t​a​ ​d​i​r
+			 */
+			dataDir: string
+			/**
+			 * A​p​p​ ​s​i​z​e
+			 */
+			appSize: string
+			/**
+			 * U​s​e​r​ ​d​a​t​a
+			 */
+			dataSize: string
+			/**
+			 * C​a​c​h​e
+			 */
+			cacheSize: string
+			/**
+			 * T​o​t​a​l
+			 */
+			totalSize: string
+			/**
+			 * P​e​r​m​i​s​s​i​o​n​s
+			 */
+			permissions: string
+			/**
+			 * C​a​c​h​e​ ​m​e​t​h​o​d
+			 */
+			cacheMethod: string
+			/**
+			 * N​o​t​ ​m​e​a​s​u​r​a​b​l​e​ ​o​n​ ​t​h​i​s​ ​d​e​v​i​c​e
+			 */
+			unknownSize: string
+			/**
+			 * L​a​u​n​c​h
+			 */
+			launch: string
+			/**
+			 * F​o​r​c​e​ ​s​t​o​p
+			 */
+			forceStop: string
+			/**
+			 * D​i​s​a​b​l​e
+			 */
+			disable: string
+			/**
+			 * E​n​a​b​l​e
+			 */
+			enable: string
+			/**
+			 * U​n​i​n​s​t​a​l​l
+			 */
+			uninstall: string
+			/**
+			 * K​e​e​p​ ​d​a​t​a​ ​(​-​k​)
+			 */
+			keepData: string
+			/**
+			 * C​l​e​a​r​ ​c​a​c​h​e
+			 */
+			clearCache: string
+			/**
+			 * C​l​e​a​r​ ​d​a​t​a​ ​(​r​e​s​e​t​)
+			 */
+			clearData: string
+			/**
+			 * B​a​c​k​u​p​ ​A​P​K
+			 */
+			backupApk: string
+			/**
+			 * U​n​i​n​s​t​a​l​l​ ​{​n​a​m​e​}​?
+			 * @param {unknown} name
+			 */
+			confirmUninstall: RequiredParams<'name'>
+			/**
+			 * D​i​s​a​b​l​e​ ​{​n​a​m​e​}​?​ ​S​y​s​t​e​m​ ​a​p​p​s​ ​c​a​n​ ​o​n​l​y​ ​b​e​ ​d​i​s​a​b​l​e​d​,​ ​n​o​t​ ​u​n​i​n​s​t​a​l​l​e​d​.
+			 * @param {unknown} name
+			 */
+			confirmDisable: RequiredParams<'name'>
+			/**
+			 * T​h​i​s​ ​w​i​p​e​s​ ​A​L​L​ ​d​a​t​a​ ​o​f​ ​{​n​a​m​e​}​ ​—​ ​a​c​c​o​u​n​t​s​,​ ​s​e​t​t​i​n​g​s​,​ ​d​a​t​a​b​a​s​e​s​ ​a​n​d​ ​l​o​g​i​n​s​.​ ​T​y​p​e​ ​t​h​e​ ​p​a​c​k​a​g​e​ ​n​a​m​e​ ​t​o​ ​c​o​n​f​i​r​m​.
+			 * @param {unknown} name
+			 */
+			confirmClearData: RequiredParams<'name'>
+			/**
+			 * T​y​p​e​ ​p​a​c​k​a​g​e​ ​n​a​m​e​ ​t​o​ ​c​o​n​f​i​r​m
+			 */
+			confirmPlaceholder: string
+			/**
+			 * C​a​n​c​e​l
+			 */
+			cancel: string
+			/**
+			 * C​o​n​f​i​r​m
+			 */
+			confirm: string
+		}
+		processes: {
+			/**
+			 * R​u​n​n​i​n​g​ ​P​r​o​c​e​s​s​e​s
+			 */
+			title: string
+			/**
+			 * K​i​l​l​i​n​g​ ​a​ ​p​r​o​c​e​s​s​ ​d​o​e​s​ ​n​o​t​ ​s​t​o​p​ ​a​n​ ​a​p​p​ ​—​ ​A​n​d​r​o​i​d​ ​r​e​s​t​a​r​t​s​ ​i​t​s​ ​s​e​r​v​i​c​e​s​.​ ​U​s​e​ ​F​o​r​c​e​ ​s​t​o​p​ ​o​n​ ​t​h​e​ ​a​p​p​ ​i​n​s​t​e​a​d​.
+			 */
+			subtitle: string
+			/**
+			 * R​e​a​d​i​n​g​ ​/​p​r​o​c​.​.​.
+			 */
+			scanning: string
+			/**
+			 * N​o​ ​p​r​o​c​e​s​s​e​s​ ​f​o​u​n​d​.
+			 */
+			empty: string
+			/**
+			 * U​n​k​n​o​w​n​ ​p​a​c​k​a​g​e
+			 */
+			unknownPackage: string
+		}
+		toasts: {
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​l​o​a​d​ ​a​p​p​s
+			 */
+			fetchFailed: string
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​l​o​a​d​ ​p​r​o​c​e​s​s​e​s
+			 */
+			processesFailed: string
+			/**
+			 * A​P​K​ ​i​n​s​t​a​l​l​e​d​ ​s​u​c​c​e​s​s​f​u​l​l​y​.
+			 */
+			installed: string
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​i​n​s​t​a​l​l​ ​A​P​K
+			 */
+			installFailed: string
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​u​n​i​n​s​t​a​l​l​e​d​.
+			 * @param {unknown} name
+			 */
+			uninstalled: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​u​n​i​n​s​t​a​l​l​ ​a​p​p
+			 */
+			uninstallFailed: string
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​d​i​s​a​b​l​e​d​.
+			 * @param {unknown} name
+			 */
+			disabled: RequiredParams<'name'>
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​e​n​a​b​l​e​d​.
+			 * @param {unknown} name
+			 */
+			enabled: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​c​h​a​n​g​e​ ​a​p​p​ ​s​t​a​t​e
+			 */
+			toggleFailed: string
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​f​o​r​c​e​-​s​t​o​p​p​e​d​.
+			 * @param {unknown} name
+			 */
+			forceStopped: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​f​o​r​c​e​-​s​t​o​p​ ​a​p​p
+			 */
+			forceStopFailed: string
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​l​a​u​n​c​h​e​d​.
+			 * @param {unknown} name
+			 */
+			launched: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​l​a​u​n​c​h​ ​a​p​p
+			 */
+			launchFailed: string
+			/**
+			 * C​a​c​h​e​ ​o​f​ ​"​{​n​a​m​e​}​"​ ​c​l​e​a​r​e​d​.
+			 * @param {unknown} name
+			 */
+			cacheCleared: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​c​l​e​a​r​ ​c​a​c​h​e
+			 */
+			cacheClearFailed: string
+			/**
+			 * A​p​p​ ​"​{​n​a​m​e​}​"​ ​r​e​s​e​t​ ​t​o​ ​f​r​e​s​h​-​i​n​s​t​a​l​l​ ​s​t​a​t​e​.
+			 * @param {unknown} name
+			 */
+			dataCleared: RequiredParams<'name'>
+			/**
+			 * F​a​i​l​e​d​ ​t​o​ ​c​l​e​a​r​ ​a​p​p​ ​d​a​t​a
+			 */
+			dataClearFailed: string
+		}
+	}
 	network: {
 		/**
 		 * N​e​t​w​o​r​k​ ​T​u​n​i​n​g​ ​&​ ​D​i​a​g​n​o​s​t​i​c​s
@@ -12685,6 +13026,10 @@ export type TranslationFunctions = {
 			 * Modules
 			 */
 			modules: () => LocalizedString
+			/**
+			 * Apps
+			 */
+			apps: () => LocalizedString
 			/**
 			 * Partitions
 			 */
@@ -21661,6 +22006,332 @@ export type TranslationFunctions = {
 			 * Failed to install module
 			 */
 			installFailed: () => LocalizedString
+		}
+	}
+	appManager: {
+		/**
+		 * Android Apps
+		 */
+		title: () => LocalizedString
+		/**
+		 * {count} Apps
+		 */
+		installedCount: (arg: { count: unknown }) => LocalizedString
+		subtabs: {
+			/**
+			 * Apps
+			 */
+			list: () => LocalizedString
+			/**
+			 * Processes
+			 */
+			processes: () => LocalizedString
+		}
+		installer: {
+			/**
+			 * Install APK
+			 */
+			title: () => LocalizedString
+			/**
+			 * Sideload a single APK via root (pm install)
+			 */
+			subtitle: () => LocalizedString
+			/**
+			 * Select or drop an APK file
+			 */
+			selectOrDrop: () => LocalizedString
+			/**
+			 * Single .apk only — split bundles (.apks/.xapk) come in Fase 2
+			 */
+			supports: () => LocalizedString
+			/**
+			 * Install APK
+			 */
+			install: () => LocalizedString
+			/**
+			 * Installing...
+			 */
+			installing: () => LocalizedString
+			/**
+			 * Grant all runtime permissions on install (-g)
+			 */
+			grantAll: () => LocalizedString
+			/**
+			 * Installation complete.
+			 */
+			complete: () => LocalizedString
+		}
+		list: {
+			/**
+			 * Installed Apps
+			 */
+			title: () => LocalizedString
+			/**
+			 * User apps first, then system apps
+			 */
+			subtitle: () => LocalizedString
+			/**
+			 * Search by name or package...
+			 */
+			searchPlaceholder: () => LocalizedString
+			/**
+			 * All
+			 */
+			filterAll: () => LocalizedString
+			/**
+			 * User
+			 */
+			filterUser: () => LocalizedString
+			/**
+			 * System
+			 */
+			filterSystem: () => LocalizedString
+			/**
+			 * Disabled
+			 */
+			filterDisabled: () => LocalizedString
+			/**
+			 * Listing installed packages...
+			 */
+			scanning: () => LocalizedString
+			/**
+			 * No apps match this filter.
+			 */
+			empty: () => LocalizedString
+			/**
+			 * System
+			 */
+			system: () => LocalizedString
+			/**
+			 * User
+			 */
+			user: () => LocalizedString
+			/**
+			 * Enabled
+			 */
+			enabled: () => LocalizedString
+			/**
+			 * Disabled
+			 */
+			disabled: () => LocalizedString
+			/**
+			 * Protected
+			 */
+			'protected': () => LocalizedString
+		}
+		detail: {
+			/**
+			 * App Details
+			 */
+			title: () => LocalizedString
+			/**
+			 * Version
+			 */
+			version: () => LocalizedString
+			/**
+			 * Version code
+			 */
+			versionCode: () => LocalizedString
+			/**
+			 * Installer
+			 */
+			installer: () => LocalizedString
+			/**
+			 * First installed
+			 */
+			firstInstall: () => LocalizedString
+			/**
+			 * Last updated
+			 */
+			lastUpdate: () => LocalizedString
+			/**
+			 * APK path
+			 */
+			apkPath: () => LocalizedString
+			/**
+			 * Data dir
+			 */
+			dataDir: () => LocalizedString
+			/**
+			 * App size
+			 */
+			appSize: () => LocalizedString
+			/**
+			 * User data
+			 */
+			dataSize: () => LocalizedString
+			/**
+			 * Cache
+			 */
+			cacheSize: () => LocalizedString
+			/**
+			 * Total
+			 */
+			totalSize: () => LocalizedString
+			/**
+			 * Permissions
+			 */
+			permissions: () => LocalizedString
+			/**
+			 * Cache method
+			 */
+			cacheMethod: () => LocalizedString
+			/**
+			 * Not measurable on this device
+			 */
+			unknownSize: () => LocalizedString
+			/**
+			 * Launch
+			 */
+			launch: () => LocalizedString
+			/**
+			 * Force stop
+			 */
+			forceStop: () => LocalizedString
+			/**
+			 * Disable
+			 */
+			disable: () => LocalizedString
+			/**
+			 * Enable
+			 */
+			enable: () => LocalizedString
+			/**
+			 * Uninstall
+			 */
+			uninstall: () => LocalizedString
+			/**
+			 * Keep data (-k)
+			 */
+			keepData: () => LocalizedString
+			/**
+			 * Clear cache
+			 */
+			clearCache: () => LocalizedString
+			/**
+			 * Clear data (reset)
+			 */
+			clearData: () => LocalizedString
+			/**
+			 * Backup APK
+			 */
+			backupApk: () => LocalizedString
+			/**
+			 * Uninstall {name}?
+			 */
+			confirmUninstall: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Disable {name}? System apps can only be disabled, not uninstalled.
+			 */
+			confirmDisable: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * This wipes ALL data of {name} — accounts, settings, databases and logins. Type the package name to confirm.
+			 */
+			confirmClearData: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Type package name to confirm
+			 */
+			confirmPlaceholder: () => LocalizedString
+			/**
+			 * Cancel
+			 */
+			cancel: () => LocalizedString
+			/**
+			 * Confirm
+			 */
+			confirm: () => LocalizedString
+		}
+		processes: {
+			/**
+			 * Running Processes
+			 */
+			title: () => LocalizedString
+			/**
+			 * Killing a process does not stop an app — Android restarts its services. Use Force stop on the app instead.
+			 */
+			subtitle: () => LocalizedString
+			/**
+			 * Reading /proc...
+			 */
+			scanning: () => LocalizedString
+			/**
+			 * No processes found.
+			 */
+			empty: () => LocalizedString
+			/**
+			 * Unknown package
+			 */
+			unknownPackage: () => LocalizedString
+		}
+		toasts: {
+			/**
+			 * Failed to load apps
+			 */
+			fetchFailed: () => LocalizedString
+			/**
+			 * Failed to load processes
+			 */
+			processesFailed: () => LocalizedString
+			/**
+			 * APK installed successfully.
+			 */
+			installed: () => LocalizedString
+			/**
+			 * Failed to install APK
+			 */
+			installFailed: () => LocalizedString
+			/**
+			 * App "{name}" uninstalled.
+			 */
+			uninstalled: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to uninstall app
+			 */
+			uninstallFailed: () => LocalizedString
+			/**
+			 * App "{name}" disabled.
+			 */
+			disabled: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * App "{name}" enabled.
+			 */
+			enabled: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to change app state
+			 */
+			toggleFailed: () => LocalizedString
+			/**
+			 * App "{name}" force-stopped.
+			 */
+			forceStopped: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to force-stop app
+			 */
+			forceStopFailed: () => LocalizedString
+			/**
+			 * App "{name}" launched.
+			 */
+			launched: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to launch app
+			 */
+			launchFailed: () => LocalizedString
+			/**
+			 * Cache of "{name}" cleared.
+			 */
+			cacheCleared: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to clear cache
+			 */
+			cacheClearFailed: () => LocalizedString
+			/**
+			 * App "{name}" reset to fresh-install state.
+			 */
+			dataCleared: (arg: { name: unknown }) => LocalizedString
+			/**
+			 * Failed to clear app data
+			 */
+			dataClearFailed: () => LocalizedString
 		}
 	}
 	network: {
