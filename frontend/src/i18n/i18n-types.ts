@@ -18308,7 +18308,7 @@ export type TranslationFunctions = {
 			 */
 			loadDemo: () => LocalizedString
 			/**
-			 * Paste carrier_policy.xml or ca_band_combos string here...
+			 * Paste carrier policy XML or ca_band_combos string here...
 			 */
 			caPlaceholder: () => LocalizedString
 			/**
@@ -18562,7 +18562,7 @@ export type TranslationFunctions = {
 			 */
 			noMatch: (arg: { query: unknown }) => LocalizedString
 			/**
-			 * Modem did not return supported bands list. Ensure device has root Superuser (su) permission and band_manager binary is present.
+			 * Modem did not return supported bands list. Ensure device has root Superuser (su) permission and band management binary is present.
 			 */
 			noBandsBody: () => LocalizedString
 			/**
