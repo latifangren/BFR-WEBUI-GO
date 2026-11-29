@@ -9,7 +9,7 @@ echo  BFR-WEBUI-GO Dual-Variant Release Builder
 echo ========================================================
 
 :: Extract version from module.prop
-set "VERSION=v1.2.8"
+set "VERSION=v1.2.9"
 for /f "tokens=2 delims==" %%I in ('findstr "version=" module\module.prop 2^>nul') do (
     set "VERSION=%%I"
 )

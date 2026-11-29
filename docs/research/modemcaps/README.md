@@ -2,12 +2,13 @@
 
 Folder ini berisi **seluruh hasil analisa reverse-engineering** aplikasi **Qct Modem Capabilities** (`modemcaps-2402-1d_0_it0k.apk`, 529 KB, SHA-256 `cf20ddb3…596f7a`), dikerjakan 20–21 Oktober 2026 dengan analisis statis penuh: REA + JADX + disassembly smali (androguard) + Ghidra headless, **tanpa menjalankan aplikasi di perangkat**.
 
-Dokumentasi ini adalah bahan mentah di balik spek implementasi [`../modemcaps-qualcomm-spec.md`](../modemcaps-qualcomm-spec.md): setiap path EFS, token fitur, dan format data yang dirujuk spek itu berasal dari sini.
+Dokumentasi ini adalah bahan mentah di balik spek implementasi [`spec-qualcomm.md`](spec-qualcomm.md): setiap path EFS, token fitur, dan format data yang dirujuk spek itu berasal dari sini.
 
 ## Isi folder
 
 | File | Isi |
 |---|---|
+| `spec-qualcomm.md` | Spek implementasi fitur ModemCaps untuk jalur modem Qualcomm di BFR |
 | `analisis-utama.md` | Dokumentasi utama: identitas paket, arsitektur, alur ujung-ke-ujung, cara kerja tiap fitur (editor band, halaman kapabilitas, searcher, prioritas RAT, penampil laporan), lapisan native, mekanisme enkripsi, keamanan/privasi, batasan analisis |
 | `dekripsi-string.md` | Hasil dekripsi massal string: mekanisme SplitMix64 + mixer 16-bit autokey, 3.092 string plaintext pulih, 21 path EFS persis, 38 token fitur, payload `supolicy --live`, jalur shell `su` terkonfirmasi |
 | `pendalaman-native-shell.md` | Putaran kedua: 20 class yang gagal di-decompile JADX berhasil didisassembly penuh, lapisan obfuscation kedua di `a.z`, arsitektur proses shell/native, bedah per-fungsi `liba.so`/`libb.so`/`libc.so` (Ghidra) |

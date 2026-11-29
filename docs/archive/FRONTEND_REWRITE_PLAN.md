@@ -1,5 +1,8 @@
 # Frontend Modernization Plan: Svelte 5 + Vite + TypeScript
 
+> **Status: COMPLETED / ARCHIVED**  
+> Modernization to Vite + Svelte 5 + TypeScript + Tailwind CSS has been fully implemented, verified, and merged. Preserved in `docs/archive/` as historical architecture reference.
+
 This document specifies the architecture, build pipeline, comprehensive audit findings, dual-style design system, multi-palette theming engine, and phased execution roadmap for modernizing the `BFR-WEBUI-GO` frontend from legacy Alpine.js + Go HTML templates (`web/`) to **Vite + Svelte 5 (Runes) + TypeScript + Tailwind CSS** (`frontend/`).
 
 ---

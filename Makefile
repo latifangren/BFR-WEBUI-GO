@@ -2,7 +2,7 @@
 
 VERSION ?= $(shell grep '^version=' module/module.prop | cut -d= -f2)
 ifeq ($(VERSION),)
-  VERSION := v1.2.8
+  VERSION := v1.2.9
 endif
 
 GOOS ?= android

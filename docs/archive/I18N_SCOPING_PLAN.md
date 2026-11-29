@@ -1,11 +1,7 @@
 # BFR-WEBUI-GO — i18n Scoping Doc (typesafe-i18n)
 
-Status: **DRAFT for review** — the user first chose **Option B (svelte-i18n)** on 2026-11-21,
-then asked whether the plan is the best, safest, lowest-risk, and future-proof one.
-**It is not — see §0.** The recommendation below is revised on measured evidence.
-Branch: `feat/i18n` (from `dev` @ `7fa5940`, post-merge PR #6). Nothing in this doc is
-implemented yet; no code has been changed. This file lives outside the repo until the
-user approves committing it to `docs/` on `feat/i18n`.
+> **Status: COMPLETED / ARCHIVED**  
+> Successfully implemented via `typesafe-i18n` on branch `feat/i18n` and merged into `dev` via PR #7 (commit `99555ca`). Preserved in `docs/archive/` as historical architecture reference.
 
 ## 0. Reconsideration (2026-11-21) — why the recommendation changed
 

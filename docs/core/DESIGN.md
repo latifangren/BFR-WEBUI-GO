@@ -12,7 +12,7 @@ This document provides a comprehensive, exact specification of the UI/UX archite
 
 ### Key Visual Principles
 - **Dual Design Paradigms**: Instant switching between **⚡ Neobrutalism** (retro industrial, bold offset shadows) and **✨ Modern Clean** (glassmorphic, rounded-xl corners, smooth drop shadows).
-- **Preset Color Theme Engine**: 7 color palettes bound dynamically to `[data-theme="..."]` CSS variables on `<html>` managed by `theme.svelte.ts`.
+- **Preset Color Theme Engine**: 9 color palettes bound dynamically to `[data-theme="..."]` CSS variables on `<html>` managed by `theme.svelte.ts`.
 - **Anti-FOUC (Flash of Unstyled Content) Engine**: Inline `<head>` script in `frontend/index.html` reading `localStorage` state before DOM rendering.
 - **Adaptive Layout**: Desktop responsive sidebar / category navigation and mobile drawer / bottom navigation bar.
 
@@ -190,17 +190,18 @@ To prevent z-index collision and clipping across dropdowns and fixed overlays:
 | **Header Bar** | `z-[1000]` *(forced)* | `header` |
 | **Desktop Nav Dropdown Wrapper** | `z-[1050]` *(forced)* | `nav div.absolute` |
 | **Nav Dropdown Inner Menu** | `z-[110]` | `.nav-dropdown` |
-| **Appearance Customization Modal** | `z-[120]` | `x-show="showAppearanceModal"` |
-| **Settings & Backup Modal** | `z-[200]` | `x-show="showBackupModal"` |
-| **Mobile Bottom Sheet Sub-Menu** | `z-[999]` | `x-show="mobileCategory !== null"` |
+| **Appearance Customization Modal** | `z-[120]` | `AppearanceModal.svelte` |
+| **Settings & Backup Modal** | `z-[200]` | `BackupModal.svelte` |
+| **Mobile Bottom Sheet Sub-Menu** | `z-[999]` | `BottomNav.svelte` modal sheet |
 
 ---
 
 ## 8. Anti-FOUC & State Persistence
 
 Theme state is persisted in browser `localStorage`:
-- `colorTheme`: Saves active color preset (`dark`, `light`, `dracula`, `nord`, `cyberpunk`, `emerald`, `sunset`).
+- `colorTheme`: Saves active color preset (`dark`, `amoled`, `light`, `dracula`, `nord`, `cyberpunk`, `emerald`, `sunset`, `retro-deck`).
 - `uiStyle`: Saves active visual paradigm (`neobrutal`, `modern`).
+- `navLayout`: Saves active navigation layout (`topbar`, `sidebar`).
 
 The `<head>` anti-FOUC script executes synchronously before body parsing:
 ```html

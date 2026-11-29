@@ -132,7 +132,7 @@ func getStaticHardwareInfo() staticHardwareInfo {
 			rootType:      getRootProvider(),
 			chipset:       getChipset(),
 			deviceName:    getDeviceCodename(),
-			webuiVersion:  "v1.2.8 (128)",
+			webuiVersion:  "v1.2.9 (129)",
 		}
 	})
 	return staticInfo

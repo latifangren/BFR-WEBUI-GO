@@ -617,7 +617,7 @@
       <div class="bg-card-sub border border-border p-2.5 sm:p-3 rounded space-y-1">
         <span class="text-[10px] text-muted uppercase font-bold">{$LL.overview.device.security()}</span>
         <p class="font-bold text-foreground truncate">
-          {stats?.selinux || 'Enforcing'} • {stats?.webui_version || 'v1.2.8'}
+          {stats?.selinux || 'Enforcing'} • {stats?.webui_version || 'v1.2.9'}
         </p>
       </div>
     </div>

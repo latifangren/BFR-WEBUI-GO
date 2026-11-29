@@ -1,5 +1,8 @@
 # Modular Navigation Architecture & Extensible Theming Engine
 
+> **Status: COMPLETED / ARCHIVED**  
+> Tri-Engine Navigation architecture (Topbar and Sidebar layouts) has been fully implemented, verified, and merged. Preserved in `docs/archive/` as historical architecture reference.
+
 This document specifies the technical design, component architecture, and implementation plan for introducing a **Modular Navigation System** while preserving the refined card layout, visual responsiveness, and vibrant AMOLED/Light theme tokens of `BFR-WEBUI-GO`.
 
 ---

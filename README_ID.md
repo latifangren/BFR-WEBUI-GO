@@ -42,6 +42,11 @@ Hasil pengukuran empiris langsung pada hardware Android target:
   - **Classic Top Bar**: Header pills kategori dengan dropdown flyout di desktop; bilah navigasi 5-kolom di HP dengan popover ramah sentuhan.
   - **Modern Sidebar**: Accordion drawer yang dapat diciutkan (Core, Network, System, Tools) di desktop; slide-over drawer di HP.
 
+### 🌐 Internasionalisasi Dwibahasa (i18n)
+- **Engine i18n Type-Safe**: Efisiensi tanpa overhead lookup runtime dengan `typesafe-i18n` serta pengetikan ketat compile-time TypeScript.
+- **Pengalih Bahasa Instan**: Beralih secara dinamis antara **Bahasa Indonesia** dan **English** langsung dari header WebUI atau modal Pengaturan Tampilan.
+- **Cakupan Lokalisasi Penuh**: 3.600+ string UI terlokalisasi menyeluruh di seluruh 24 tab subsistem, bilah navigasi, dan dialog modal sistem.
+
 ### 🚀 Kontrol Kernel, Daya & Perangkat Keras
 - **Dynamic Hardware Charge Limiter**: Pemindai otomatis node sysfs multi-vendor dengan bypass hardware PMIC Qualcomm (`force_main_fcc` 0 mA) serta dukungan override sysfs manual.
 - **Jadwal Reboot Otomatis**: Dual-mode scheduler (`Uptime Interval` sejak boot atau `Waktu Spesifik Setiap Hari`) dengan countdown timer riil dan kontrol daya instan (`Reboot`, `Recovery`, `Bootloader`, `Power Off`).
@@ -99,7 +104,7 @@ Arsitektur BFR-WEBUI-GO
 
 ## 📥 Panduan Pemasangan
 
-1. Unduh file `BFR-WEBUI-Magisk-v1.2.8.zip` dari halaman [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases).
+1. Unduh file `BFR-WEBUI-Magisk-v1.2.9.zip` dari halaman [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases).
 2. Buka aplikasi **Magisk / KernelSU / APatch** -> buka tab **Modul** -> pilih **Pasang dari penyimpanan (Install from storage)** -> pilih file ZIP yang telah diunduh -> tunggu hingga proses selesai -> **Reboot HP**.
 3. Buka browser di perangkat lain yang terhubung ke jaringan Wi-Fi / hotspot yang sama dan akses:
    - **HTTP**: `http://<IP-HP>` (port standar 80 default)
@@ -117,6 +122,13 @@ Arsitektur BFR-WEBUI-GO
   1. Akses WebUI via **HTTPS**: `https://<IP-HP>` (HTTPS berjalan otomatis di port standar 443, sehingga cukup ketikkan alamat URL secara langsung tanpa port).
   2. Karena BFR-WEBUI-GO menggunakan sertifikat SSL self-signed bawaan (`internal/tlsgen/`), browser akan menampilkan peringatan keamanan saat pertama kali dibuka. Klik **"Tingkat Lanjut (Advanced)"** lalu pilih **"Lanjutkan ke <IP-HP> (tidak aman)" / "Proceed"**.
   3. *(Alternatif Chromium)*: Masukkan origin `http://<IP-HP>` ke dalam pengaturan `chrome://flags/#unsafely-treat-insecure-origin-as-secure` kemudian restart browser.
+
+### Atribusi Biner Scrcpy Server
+
+- **Proyek Upstream**: [ScrcpyForAndroid](https://github.com/zwc456baby/ScrcpyForAndroid) oleh [zwc456baby](https://github.com/zwc456baby), berlisensi di bawah [GPL-3.0](https://github.com/zwc456baby/ScrcpyForAndroid/blob/main/LICENSE).
+- **Rilis Biner**: [v1.7.0](https://github.com/zwc456baby/ScrcpyForAndroid/releases/tag/v1.7.0), dipublikasikan 11 November 2026; aset rilis `scrcpy-1.7.0-r37-release.apk`.
+- **Komponen Tertanam**: `assets/scrcpy-server.jar`, diekstrak dari APK tersebut; server melaporkan versi internal `1.3.2`.
+- **SHA-256 (`scrcpy-server.jar`)**: `9c63559fe783b2f03890409e16189cb32959cac65d087660b2013ce3163c9295`.
 
 ---
 
@@ -155,7 +167,21 @@ Skrip build secara otomatis mendeteksi branch Git aktif dan menerapkan build tag
   CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags nomodem -ldflags "-s -w" -o webui .
   ```
 
-Untuk dokumentasi spesifikasi arsitektur isolasi dan uji forensik string, silakan baca [`docs/MODEM-ISOLATION.md`](docs/MODEM-ISOLATION.md).
+Untuk dokumentasi spesifikasi arsitektur isolasi dan uji forensik string, silakan baca [`docs/core/MODEM-ISOLATION.md`](docs/core/MODEM-ISOLATION.md).
+
+---
+
+## 📚 Dokumentasi Proyek
+
+Panduan arsitektur teknis dan instruksi operasional lengkap tersimpan rapi di pusat dokumentasi [`docs/`](docs/README.md):
+
+| Kategori | Deskripsi & Berkas Dokumen |
+| :--- | :--- |
+| **🏛️ Arsitektur Inti** | [**API Reference**](docs/core/API_REFERENCE.md) • [**Struktur Arsitektur**](docs/core/ARCHITECTURE.md) • [**Desain UI/UX & 9 Tema**](docs/core/DESIGN.md) • [**Isolasi Modem**](docs/core/MODEM-ISOLATION.md) • [**Kebijakan Keamanan**](docs/core/SECURITY.md) |
+| **📖 Panduan Pengguna & Pengembang** | [**Panduan Instalasi (ID)**](docs/guides/INSTALLATION_ID.md) • [**Installation Guide (EN)**](docs/guides/INSTALLATION_EN.md) • [**Panduan Pengembang**](docs/guides/DEVELOPMENT.md) |
+| **🔬 Riset & Hardware** | [**Riset Partisi Pixel 5 EFS2**](docs/research/PIXEL5-MODEM.md) • [**Reverse Engineering ModemCaps**](docs/research/modemcaps/README.md) |
+| **📦 Arsip RFC & Rencana** | [**Rencana Modernisasi Svelte 5**](docs/archive/FRONTEND_REWRITE_PLAN.md) • [**Rencana Tri-Engine Navigasi**](docs/archive/MODULAR_NAVIGATION_PLAN.md) • [**Rencana i18n typesafe-i18n**](docs/archive/I18N_SCOPING_PLAN.md) |
+
 ---
 
 ## 🔒 Arsitektur Keamanan

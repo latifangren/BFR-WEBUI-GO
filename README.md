@@ -42,6 +42,11 @@ Benchmarked directly on live Android target hardware:
   - **Classic Top Bar**: Desktop category pills with hover flyouts; mobile 5-column bottom navigation with touch-friendly popovers.
   - **Modern Sidebar**: Desktop collapsible accordion drawer groups (Core, Network, System, Tools); mobile clean slide-over drawer.
 
+### 🌐 Bilingual Internationalization (i18n)
+- **Type-Safe i18n Engine**: Zero-runtime key lookup overhead powered by `typesafe-i18n` with strict compile-time TypeScript typing.
+- **Instant Language Switcher**: Switch dynamically between **Bahasa Indonesia** and **English** directly from the UI header or Appearance modal.
+- **Deep Localization**: Complete localized coverage across all 24 subsystem tabs, navigation bars, and system modal dialogues.
+
 ### 🚀 Kernel, Power & Hardware Controls
 - **Dynamic Hardware Charge Limiter**: Multi-vendor sysfs auto-scanner with Qualcomm PMIC hardware bypass (`force_main_fcc` 0 mA) and custom sysfs override support.
 - **Automated System Reboot Scheduler**: Dual-mode scheduler (`Uptime Interval` from boot or `Specific Time Daily`) with live countdown timer and instant power controls (`Reboot`, `Recovery`, `Bootloader`, `Power Off`).
@@ -99,7 +104,7 @@ BFR-WEBUI-GO Architecture
 
 ## 📥 Installation
 
-1. Download `BFR-WEBUI-Magisk-v1.2.8.zip` from the [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases) page.
+1. Download `BFR-WEBUI-Magisk-v1.2.9.zip` from the [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases) page.
 2. Open the **Magisk / KernelSU / APatch** app -> navigate to the **Modules** tab -> select **Install from storage** -> choose the downloaded ZIP file -> wait for the installation process to complete -> **Reboot** your device.
 3. Open a browser on any device connected to the same Wi-Fi or hotspot network and navigate to:
    - **HTTP**: `http://<DEVICE-IP>` (standard port 80 default)
@@ -162,7 +167,21 @@ The build scripts automatically detect your active Git branch and compile with t
   CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags nomodem -ldflags "-s -w" -o webui .
   ```
 
-For detailed architectural isolation specs and zero-leak forensic verification, see [`docs/MODEM-ISOLATION.md`](docs/MODEM-ISOLATION.md).
+For detailed architectural isolation specs and zero-leak forensic verification, see [`docs/core/MODEM-ISOLATION.md`](docs/core/MODEM-ISOLATION.md).
+
+---
+
+## 📚 Documentation
+
+Detailed technical architecture and guides are maintained in the [`docs/`](docs/README.md) hub:
+
+| Category | Description & Documents |
+| :--- | :--- |
+| **🏛️ Core Architecture** | [**API Reference**](docs/core/API_REFERENCE.md) • [**Architecture Map**](docs/core/ARCHITECTURE.md) • [**UI/UX Design & 9 Themes**](docs/core/DESIGN.md) • [**Modem Isolation**](docs/core/MODEM-ISOLATION.md) • [**Security Policy**](docs/core/SECURITY.md) |
+| **📖 Guides** | [**Panduan Instalasi (ID)**](docs/guides/INSTALLATION_ID.md) • [**Installation Guide (EN)**](docs/guides/INSTALLATION_EN.md) • [**Developer Guide**](docs/guides/DEVELOPMENT.md) |
+| **🔬 Research & Hardware** | [**Pixel 5 EFS2 Research**](docs/research/PIXEL5-MODEM.md) • [**ModemCaps Reverse Engineering**](docs/research/modemcaps/README.md) |
+| **📦 Archive** | [**Svelte 5 Rewrite Plan**](docs/archive/FRONTEND_REWRITE_PLAN.md) • [**Navigation Plan**](docs/archive/MODULAR_NAVIGATION_PLAN.md) • [**i18n Plan**](docs/archive/I18N_SCOPING_PLAN.md) |
+
 ---
 
 ## 🔒 Security Architecture
