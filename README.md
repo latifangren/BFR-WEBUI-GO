@@ -118,6 +118,13 @@ BFR-WEBUI-GO Architecture
   2. Since BFR-WEBUI-GO generates a self-signed SSL certificate automatically (`internal/tlsgen/`), your browser will present a security warning on the first visit. Click **"Advanced"** and select **"Proceed to <DEVICE-IP> (unsafe)"** to continue.
   3. *(Chromium alternative)*: Add `http://<DEVICE-IP>` to `chrome://flags/#unsafely-treat-insecure-origin-as-secure` and restart the browser.
 
+### Scrcpy Server Binary Attribution
+
+- **Upstream project**: [ScrcpyForAndroid](https://github.com/zwc456baby/ScrcpyForAndroid) by [zwc456baby](https://github.com/zwc456baby), licensed under [GPL-3.0](https://github.com/zwc456baby/ScrcpyForAndroid/blob/main/LICENSE).
+- **Binary release**: [v1.7.0](https://github.com/zwc456baby/ScrcpyForAndroid/releases/tag/v1.7.0), published November 11, 2026; release asset `scrcpy-1.7.0-r37-release.apk`.
+- **Bundled component**: `assets/scrcpy-server.jar`, extracted from that APK; the server reports internal version `1.3.2`.
+- **SHA-256 (`scrcpy-server.jar`)**: `9c63559fe783b2f03890409e16189cb32959cac65d087660b2013ce3163c9295`.
+
 ---
 
 ## 📦 Building & Packaging (Dual Build Flavors)

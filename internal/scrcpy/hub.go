@@ -24,12 +24,12 @@ const (
 
 // ScrcpyConfig holds streaming and device configuration for scrcpy-server.
 type ScrcpyConfig struct {
-	MaxSize        int  `json:"max_size"`
-	BitRate        int  `json:"bit_rate"`
-	MaxFps         int  `json:"max_fps"`
-	DisplayID      int  `json:"display_id"`
-	StayAwake      bool `json:"stay_awake"`
-	TurnScreenOff  bool `json:"turn_screen_off"`
+	MaxSize       int  `json:"max_size"`
+	BitRate       int  `json:"bit_rate"`
+	MaxFps        int  `json:"max_fps"`
+	DisplayID     int  `json:"display_id"`
+	StayAwake     bool `json:"stay_awake"`
+	TurnScreenOff bool `json:"turn_screen_off"`
 }
 
 // DefaultConfig returns optimal default streaming parameters.
@@ -171,6 +171,7 @@ func GetHub() *Hub {
 // FindJar looks for scrcpy-server.jar in known locations.
 func FindJar() (string, error) {
 	candidates := []string{
+		"/data/adb/modules_update/bfr_webui_go/bin/scrcpy-server.jar",
 		filepath.Join(config.ModuleDir, "bin", "scrcpy-server.jar"),
 		"/data/adb/modules/bfr_webui_go/bin/scrcpy-server.jar",
 		"/data/local/tmp/scrcpy-server.jar",
@@ -198,7 +199,7 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 
 	if h.isRunning {
 		// If running with the same display and max size, reuse
-		if h.cfg.DisplayID == cfg.DisplayID && h.cfg.MaxSize == cfg.MaxSize && h.cfg.BitRate == cfg.BitRate {
+		if h.cfg.DisplayID == cfg.DisplayID && h.cfg.MaxSize == cfg.MaxSize && h.cfg.BitRate == cfg.BitRate && h.cfg.MaxFps == cfg.MaxFps {
 			return nil
 		}
 		// Config changed, restart server
@@ -217,7 +218,7 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 
 	// Connect to TCP port 7007 with retry loop
 	var conn net.Conn
-	for i := 0; i < 25; i++ {
+	for range 25 {
 		conn, err = net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", ScrcpyServerPort), 250*time.Millisecond)
 		if err == nil {
 			break
@@ -259,8 +260,8 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 }
 
 func (h *Hub) startServerProcess(jarPath string, cfg ScrcpyConfig) error {
-	// Kill leftover process on port 7007
-	_ = exec.Command("sh", "-c", "killall -9 app_process 2>/dev/null; fuser -k 7007/tcp 2>/dev/null").Run()
+	// Stop only a leftover scrcpy-server process; avoid killing unrelated app_process instances.
+	_ = exec.Command("sh", "-c", "pkill -9 -f '^app_process / org.server.scrcpy.Server' 2>/dev/null").Run()
 	time.Sleep(150 * time.Millisecond)
 
 	maxSize := cfg.MaxSize
@@ -273,14 +274,16 @@ func (h *Hub) startServerProcess(jarPath string, cfg ScrcpyConfig) error {
 	}
 
 	cmdStr := fmt.Sprintf(
-		"CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false true %t %d",
-		jarPath, maxSize, bitRate, cfg.StayAwake, cfg.DisplayID,
+		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d",
+		jarPath, maxSize, bitRate, cfg.MaxFps,
 	)
 
 	h.serverCmd = exec.Command(config.SUBin, "-c", cmdStr)
+	h.serverCmd.Dir = "/"
 	if err := h.serverCmd.Start(); err != nil {
 		// Fallback to plain sh
 		h.serverCmd = exec.Command("sh", "-c", cmdStr)
+		h.serverCmd.Dir = "/"
 		if err := h.serverCmd.Start(); err != nil {
 			return err
 		}
@@ -294,7 +297,7 @@ func (h *Hub) stopServerProcess() {
 		_ = h.serverCmd.Process.Kill()
 		h.serverCmd = nil
 	}
-	_ = exec.Command("sh", "-c", "fuser -k 7007/tcp 2>/dev/null").Run()
+	_ = exec.Command("sh", "-c", "pkill -9 -f '^app_process / org.server.scrcpy.Server' 2>/dev/null").Run()
 }
 
 func (h *Hub) cleanupLocked() {
@@ -522,10 +525,7 @@ func (h *Hub) InjectTouch(action string, x, y, x2, y2, dur int) {
 		}
 		// Native 60 FPS trajectory interpolation
 		if err := h.SendTouch(0, x, y, 0); err == nil {
-			steps := d / 16
-			if steps < 6 {
-				steps = 6
-			}
+			steps := max(d/16, 6)
 			for i := 1; i <= steps; i++ {
 				time.Sleep(16 * time.Millisecond)
 				xi := x + (x2-x)*i/steps
