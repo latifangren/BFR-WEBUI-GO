@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fresh-Install Default Theme**: Fresh installs opened Dark + Modern instead of the Neobrutalism default (store constructor fallback overrode the boot default).
 - **Progress Bars Stuck at 0% After Refresh**: The Sakuga progress wrapper called `el.set()` before the lazily loaded custom elements were defined, throwing once and never recovering — logout/login worked only because the elements were already defined. The native rewrite makes this race structurally impossible.
 - **Sysinfo Polling Killed by a Single 401**: Session restore on refresh now dispatches `bfr:authenticated`, so telemetry polling resumes instead of dying permanently after one early 401.
+- **Scrcpy Remote Control Startup and Fallback Input**: Updated `scrcpy-server.jar` to the upstream ScrcpyForAndroid v1.7.0 asset, launch it from a valid working directory with the correct codec, encoder, and FPS arguments, and handle mouse down/up events in order when the legacy screencap fallback is active.
 
 ## [1.2.8] - 2026-10-21
 ### Security

@@ -95,8 +95,40 @@ func SanitizeInput(text string) string {
 	return replacer.Replace(s)
 }
 
-func handleInputEvent(evt InputEvent) {
+type fallbackTouchState struct {
+	downX    int
+	downY    int
+	downTime time.Time
+}
+
+func handleInputEvent(evt InputEvent, touch *fallbackTouchState) {
 	switch evt.Action {
+	case "down":
+		touch.downX = evt.X
+		touch.downY = evt.Y
+		touch.downTime = time.Now()
+	case "up":
+		dx := evt.X - touch.downX
+		if dx < 0 {
+			dx = -dx
+		}
+		dy := evt.Y - touch.downY
+		if dy < 0 {
+			dy = -dy
+		}
+		dur := int(time.Since(touch.downTime).Milliseconds())
+		if dur <= 0 {
+			dur = 50
+		}
+
+		if dx < 20 && dy < 20 {
+			if evt.X >= 0 && evt.Y >= 0 {
+				_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input tap %d %d", evt.X, evt.Y)).Run()
+			}
+		} else {
+			dur = max(dur, 100)
+			_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input swipe %d %d %d %d %d", touch.downX, touch.downY, evt.X, evt.Y, dur)).Run()
+		}
 	case "click", "tap":
 		if evt.X >= 0 && evt.Y >= 0 {
 			_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input tap %d %d", evt.X, evt.Y)).Run()
@@ -216,7 +248,7 @@ func HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 		}()
 
 		// Send stream metadata (WebCodecs H.264 mode)
-		meta, _ := json.Marshal(map[string]interface{}{
+		meta, _ := json.Marshal(map[string]any{
 			"type":        "metadata",
 			"width":       width,
 			"height":      height,
@@ -253,7 +285,7 @@ func HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 
 	// Fallback to legacy screencap stream if scrcpy-server is unavailable
 	log.Printf("[Scrcpy] Hub start failed (%v), falling back to legacy screencap stream", hubErr)
-	fallbackMeta, _ := json.Marshal(map[string]interface{}{
+	fallbackMeta, _ := json.Marshal(map[string]any{
 		"type":   "metadata",
 		"width":  1080,
 		"height": 2400,
@@ -272,6 +304,7 @@ func HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[Scrcpy] Recovered panic in fallback input reader: %v", r)
 			}
 		}()
+		touch := &fallbackTouchState{}
 		for {
 			_, msgBytes, err := conn.ReadMessage()
 			if err != nil {
@@ -279,7 +312,7 @@ func HandleWebsocket(w http.ResponseWriter, r *http.Request) {
 			}
 			var evt InputEvent
 			if err := json.Unmarshal(msgBytes, &evt); err == nil {
-				go handleInputEvent(evt)
+				handleInputEvent(evt, touch)
 			}
 		}
 	}()
