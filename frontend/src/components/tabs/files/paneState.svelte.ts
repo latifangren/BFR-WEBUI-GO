@@ -19,6 +19,7 @@ export class PaneState {
   searchQuery = $state('')
   isSearching = $state(false)
   searchResults = $state<FileEntry[] | null>(null)
+  searchTruncated = $state(false)
   selectedPaths = $state<string[]>([])
   sortField = $state<SortField>('name')
   sortOrder = $state<SortOrder>('asc')
@@ -39,9 +40,9 @@ export class PaneState {
     this.currentPath = initialPath
   }
 
-  get displayedFiles(): FileEntry[] {
+  displayedFiles = $derived.by(() => {
     const list = this.searchResults !== null ? this.searchResults : this.files
-    const sorted = [...list].sort((a, b) => {
+    return [...list].sort((a, b) => {
       // Folders always on top
       if (a.is_dir && !b.is_dir) return -1
       if (!a.is_dir && b.is_dir) return 1
@@ -66,8 +67,8 @@ export class PaneState {
       }
       return this.sortOrder === 'asc' ? cmp : -cmp
     })
-    return sorted
-  }
+  })
+  selectedPathSet = $derived(new Set(this.selectedPaths))
 
   get allSelected(): boolean {
     const activeList = this.searchResults !== null ? this.searchResults : this.files
@@ -137,11 +138,13 @@ export class PaneState {
     }
     try {
       this.isSearching = true
+      this.searchTruncated = false
       this.clearSelection()
-      const res = await api.get<{ files: FileEntry[] }>(
+      const res = await api.get<{ files: FileEntry[]; truncated?: boolean }>(
         `/api/files/search?path=${encodeURIComponent(this.currentPath)}&query=${encodeURIComponent(q)}`
       )
       this.searchResults = Array.isArray(res?.files) ? res.files : []
+      this.searchTruncated = Boolean(res?.truncated)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : get(LL).files.pane.toasts.searchFailed()
       toastStore.error(msg)
@@ -153,6 +156,7 @@ export class PaneState {
   clearSearch(): void {
     this.searchQuery = ''
     this.searchResults = null
+    this.searchTruncated = false
     this.isSearching = false
   }
 

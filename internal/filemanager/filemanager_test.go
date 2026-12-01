@@ -189,6 +189,14 @@ func TestBatchOperationsAndRecursiveCopy(t *testing.T) {
 		t.Errorf("recursive copy mismatch: %s (err: %v)", string(readNested), err)
 	}
 
+	nestedDestination := filepath.Join(srcDir, "copy_inside_source")
+	if err := CopyPath(srcDir, nestedDestination); err == nil {
+		t.Fatal("expected copy into source directory to be rejected")
+	}
+	if _, err := os.Stat(nestedDestination); !os.IsNotExist(err) {
+		t.Fatalf("nested copy destination should not be created, stat error: %v", err)
+	}
+
 	// 2. MoveItem
 	movedTree := filepath.Join(tempDir, "moved_tree")
 	err = MoveItem(dstDir, movedTree)

@@ -436,7 +436,7 @@ func HandleFilesExtract(w http.ResponseWriter, r *http.Request) {
 func HandleFilesSearch(w http.ResponseWriter, r *http.Request) {
 	dirPath := r.URL.Query().Get("path")
 	query := r.URL.Query().Get("query")
-	files, err := filemanager.SearchFiles(dirPath, query)
+	files, truncated, err := filemanager.SearchFilesBounded(dirPath, query)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -445,9 +445,10 @@ func HandleFilesSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"path":  dirPath,
-		"query": query,
-		"files": files,
+		"path":      dirPath,
+		"query":     query,
+		"files":     files,
+		"truncated": truncated,
 	})
 }
 

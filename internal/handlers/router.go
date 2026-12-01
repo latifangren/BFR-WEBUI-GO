@@ -96,7 +96,7 @@ func securityHeaders(next http.HandlerFunc) http.HandlerFunc {
 func maxBodySize(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			if r.URL.Path != "/api/files/upload" && r.URL.Path != "/api/modules/install" && r.URL.Path != "/api/tunnel/upload" && r.URL.Path != "/api/partitions/flash" && r.URL.Path != "/api/theme/wallpapers/upload" {
+			if r.URL.Path != "/api/files/upload" && r.URL.Path != "/api/modules/install" && r.URL.Path != "/api/tunnel/upload" && r.URL.Path != "/api/partitions/flash" && r.URL.Path != "/api/theme/wallpapers/upload" && r.URL.Path != "/api/apps/install" {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1MB limit
 			}
 		}
@@ -134,7 +134,7 @@ func RegisterRoutes(mux *http.ServeMux, authMgr *auth.Manager) {
 			if f, err := distFS.Open(reqPath); err == nil {
 				_ = f.Close()
 				if strings.HasPrefix(r.URL.Path, "/assets/") {
-					w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

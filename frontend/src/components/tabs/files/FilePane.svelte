@@ -270,7 +270,12 @@
     <!-- Active Search Filter Banner -->
     {#if pane.searchResults !== null}
       <div class="flex items-center justify-between p-2 bg-accent/10 border border-accent/30 rounded font-mono text-xs text-accent">
-        <span>{$LL.files.pane.searchFound({ count: pane.searchResults.length, query: pane.searchQuery })}</span>
+        <div>
+          <span>{$LL.files.pane.searchFound({ count: pane.searchResults.length, query: pane.searchQuery })}</span>
+          {#if pane.searchTruncated}
+            <p class="mt-1 text-amber-500">{$LL.files.pane.searchPartial()}</p>
+          {/if}
+        </div>
         <button
           type="button"
           class="text-xs font-bold hover:underline cursor-pointer"

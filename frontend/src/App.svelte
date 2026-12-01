@@ -81,8 +81,9 @@
 {#snippet tabContent()}
   {#if terminalMounted && terminalModulePromise}
     {#await terminalModulePromise then terminalModule}
+      {@const TerminalComponent = terminalModule.default}
       <div class="w-full" class:hidden={navigationStore.activeTab !== 'terminal'}>
-        <svelte:component this={terminalModule.default} />
+        <TerminalComponent />
       </div>
     {/await}
   {/if}
@@ -93,8 +94,9 @@
           <span class="animate-pulse text-sm">{$LL.common.loading()}</span>
         </div>
       {:then module}
+        {@const TabComponent = module.default}
         <div in:fly={{ y: 8, duration: 160, easing: cubicOut }} class="w-full">
-          <svelte:component this={module.default} />
+          <TabComponent />
         </div>
       {:catch}
         <div class="w-full text-center py-16 text-red-400 text-sm">

@@ -53,6 +53,16 @@
     otherPanePath = '',
   }: Props = $props()
 
+  const PAGE_SIZE = 200
+  let visibleLimit = $state(PAGE_SIZE)
+  let displayedFiles = $derived(pane.displayedFiles)
+  let visibleFiles = $derived(displayedFiles.slice(0, visibleLimit))
+
+  $effect(() => {
+    pane.displayedFiles
+    visibleLimit = PAGE_SIZE
+  })
+
   function isArchive(file: FileEntry): boolean {
     if (file.is_dir) return false
     const ext = file.name.split('.').pop()?.toLowerCase() || ''
@@ -93,7 +103,7 @@
       <RefreshCw class="w-6 h-6 animate-spin mx-auto mb-2 text-accent" />
       <span>{$LL.files.table.loading()}</span>
     </div>
-  {:else if pane.displayedFiles.length === 0}
+  {:else if displayedFiles.length === 0}
     <div class="p-12 text-center text-muted font-mono text-xs">
       <FolderOpen class="w-6 h-6 mx-auto mb-2 opacity-50" />
       <span>
@@ -189,8 +199,8 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-border">
-        {#each pane.displayedFiles as file (file.path)}
-          {@const isSelected = pane.selectedPaths.includes(file.path)}
+        {#each visibleFiles as file (file.path)}
+          {@const isSelected = pane.selectedPathSet.has(file.path)}
           <tr class="transition-colors {isSelected ? 'bg-accent/15' : 'hover:bg-card-sub/60'}">
             <!-- Row Checkbox -->
             <td class="py-2.5 px-3 w-10 text-center">
@@ -384,5 +394,16 @@
         {/each}
       </tbody>
     </table>
+    {#if visibleLimit < displayedFiles.length}
+      <div class="flex justify-center p-3">
+        <button
+          type="button"
+          class="px-3 py-2 rounded border border-border text-muted hover:text-foreground hover:bg-card-sub transition-colors"
+          onclick={() => (visibleLimit = Math.min(visibleLimit + PAGE_SIZE, displayedFiles.length))}
+        >
+          {$LL.files.table.loadMore()}
+        </button>
+      </div>
+    {/if}
   {/if}
 </div>

@@ -57,6 +57,7 @@
   let history = $state<SpeedtestHistoryItem[]>([])
   let isLoadingHistory = $state(false)
   let pollTimer: ReturnType<typeof setInterval> | null = null
+  let statusRequestInFlight = false
   let rootEl: HTMLDivElement | null = $state(null)
 
   onMount(() => {
@@ -103,6 +104,8 @@
   }
 
   async function fetchStatus() {
+    if (statusRequestInFlight) return
+    statusRequestInFlight = true
     try {
       const prevRunning = result.running
       const res = await api.get<SpeedtestData>('/api/speedtest/status')
@@ -118,6 +121,8 @@
       }
     } catch {
       // Ignored
+    } finally {
+      statusRequestInFlight = false
     }
   }
 
