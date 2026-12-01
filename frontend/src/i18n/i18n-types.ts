@@ -9733,6 +9733,8 @@ type RootTranslation = {
 			 * I​n​s​t​a​l​l​a​t​i​o​n​ ​c​o​m​p​l​e​t​e​.
 			 */
 			complete: string
+			timeout: string
+			checkStatus: string
 		}
 		list: {
 			/**
@@ -22060,6 +22062,8 @@ export type TranslationFunctions = {
 			 * Installation complete.
 			 */
 			complete: () => LocalizedString
+			timeout: () => LocalizedString
+			checkStatus: () => LocalizedString
 		}
 		list: {
 			/**

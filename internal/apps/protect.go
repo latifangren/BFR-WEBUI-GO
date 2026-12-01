@@ -42,7 +42,7 @@ func IsSystemApp(pkg string) (bool, error) {
 		return false, errInvalidPackage
 	}
 	out, err := runSu(listTimeout, "pm", "list", "packages", "-s", pkg)
-	if err != nil && len(out) == 0 {
+	if err != nil {
 		return false, err
 	}
 	return parsePackageList(string(out))[pkg], nil

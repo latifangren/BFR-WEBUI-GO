@@ -66,6 +66,15 @@ func NewInstallJob() (*Job, error) {
 	return j, nil
 }
 
+// FailInstallUpload records an upload failure and removes any partially staged APK.
+func FailInstallUpload(j *Job, err error) {
+	if j == nil || err == nil {
+		return
+	}
+	_ = os.RemoveAll(stagingDir(j.ID))
+	finishJob(j, "", err)
+}
+
 // ValidateAPKFile checks magic bytes + extension of a staged file.
 // It rejects split bundles explicitly (Fase 2), instead of letting pm
 // fail with a cryptic error.
@@ -88,6 +97,42 @@ func ValidateAPKFile(path string) error {
 		return fmt.Errorf("apps: not an APK file (missing ZIP magic)")
 	}
 	return nil
+}
+
+func stageAPKForPackageManager(src string) (string, error) {
+	input, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer input.Close()
+
+	output, err := os.CreateTemp("/data/local/tmp", "bfr-install-*.apk")
+	if err != nil {
+		return "", fmt.Errorf("apps: create Package Manager staging file: %w", err)
+	}
+	path := output.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = output.Close()
+			_ = os.Remove(path)
+		}
+	}()
+
+	if _, err := io.Copy(output, input); err != nil {
+		return "", fmt.Errorf("apps: copy APK to Package Manager staging: %w", err)
+	}
+	if err := output.Sync(); err != nil {
+		return "", fmt.Errorf("apps: sync Package Manager staging file: %w", err)
+	}
+	if err := output.Chmod(0644); err != nil {
+		return "", fmt.Errorf("apps: set Package Manager staging permissions: %w", err)
+	}
+	if err := output.Close(); err != nil {
+		return "", fmt.Errorf("apps: close Package Manager staging file: %w", err)
+	}
+	keep = true
+	return path, nil
 }
 
 // StartInstall validates the staged APK and runs pm install in the
@@ -114,12 +159,20 @@ func StartInstall(j *Job, grantAll bool) {
 				return
 			}
 		}
+		setJobProgress(j, "preparing Package Manager staging")
+		pmPath, err := stageAPKForPackageManager(path)
+		if err != nil {
+			finishJob(j, "", err)
+			logErrf("install job %s staging failed: %v", j.ID, err)
+			return
+		}
+		defer os.Remove(pmPath)
 		setJobProgress(j, "installing")
 		args := []string{"pm", "install", "-r"}
 		if grantAll {
 			args = append(args, "-g")
 		}
-		args = append(args, path)
+		args = append(args, pmPath)
 		out, err := runSu(installTimeout, args...)
 		output := strings.TrimSpace(string(out))
 		if err != nil || !successOutput(out) {

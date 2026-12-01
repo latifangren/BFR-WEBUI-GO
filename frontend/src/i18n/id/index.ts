@@ -2619,6 +2619,8 @@ const id = {
 			installing: 'Menginstal...',
 			grantAll: 'Beri semua izin runtime saat instal (-g)',
 			complete: 'Instalasi selesai.',
+			timeout: 'Instalasi masih berjalan. Periksa statusnya lagi sebentar.',
+			checkStatus: 'Periksa status',
 		},
 		list: {
 			title: 'Aplikasi Terpasang',

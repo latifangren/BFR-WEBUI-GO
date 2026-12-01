@@ -19,7 +19,11 @@ func Uninstall(pkg string, keepData bool) error {
 	if IsProtected(pkg) {
 		return fmt.Errorf("apps: %s is protected and cannot be uninstalled", pkg)
 	}
-	if sys, err := IsSystemApp(pkg); err == nil && sys {
+	sys, err := IsSystemApp(pkg)
+	if err != nil {
+		return fmt.Errorf("apps: cannot verify whether %s is a system app: %w", pkg, err)
+	}
+	if sys {
 		return fmt.Errorf("apps: %s is a system app — disable it instead of uninstalling", pkg)
 	}
 	args := []string{"pm", "uninstall"}

@@ -194,42 +194,67 @@
     }
   }
 
+  async function pollInstallJob(jobId: string) {
+    for (let i = 0; i < 120; i++) {
+      await new Promise((r) => setTimeout(r, 1000))
+      const job = await api.get<InstallJob>(`/api/apps/jobs?job=${encodeURIComponent(jobId)}`)
+      installOutput = job.progress ? `${job.progress}: ${job.output ?? ''}`.trim() : (job.output ?? '')
+      if (job.status === 'done') {
+        installJobId = null
+        toastStore.success($LL.appManager.toasts.installed())
+        selectedFile = null
+        if (fileInputEl) fileInputEl.value = ''
+        await fetchApps()
+        return
+      }
+      if (job.status === 'failed') {
+        installJobId = null
+        const msg = job.error || $LL.appManager.toasts.installFailed()
+        installOutput = `Error: ${msg}`
+        toastStore.error(msg)
+        return
+      }
+    }
+    installOutput = `${$LL.appManager.installer.timeout()}\nJob ID: ${jobId}`
+    toastStore.error($LL.appManager.installer.timeout())
+  }
+
+  async function checkInstallStatus() {
+    const jobId = installJobId
+    if (!jobId || isUploading) return
+    isUploading = true
+    installOutput = null
+    try {
+      await pollInstallJob(jobId)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : $LL.appManager.toasts.installFailed()
+      installOutput = `Error: ${msg}\nJob ID: ${jobId}`
+      toastStore.error(msg)
+    } finally {
+      isUploading = false
+    }
+  }
+
   async function installApk() {
     if (!selectedFile) return
     try {
       isUploading = true
       installOutput = null
+      installJobId = null
       const formData = new FormData()
       formData.append('apk', selectedFile)
       formData.append('grant_all', grantAll ? 'true' : 'false')
       const res = await api.post<{ success?: boolean; job_id?: string }>('/api/apps/install', formData)
-      installJobId = res.job_id ?? null
-      if (!installJobId) {
+      const jobId = res.job_id ?? null
+      installJobId = jobId
+      if (!jobId) {
         installOutput = $LL.appManager.installer.complete()
         toastStore.success($LL.appManager.toasts.installed())
         selectedFile = null
         await fetchApps()
         return
       }
-      // Poll the job until it finishes (pm install can take a while).
-      for (let i = 0; i < 120; i++) {
-        await new Promise((r) => setTimeout(r, 1000))
-        const job = await api.get<InstallJob>(`/api/apps/jobs?job=${encodeURIComponent(installJobId)}`)
-        installOutput = job.progress ? `${job.progress}: ${job.output ?? ''}`.trim() : (job.output ?? '')
-        if (job.status === 'done') {
-          toastStore.success($LL.appManager.toasts.installed())
-          selectedFile = null
-          if (fileInputEl) fileInputEl.value = ''
-          await fetchApps()
-          break
-        }
-        if (job.status === 'failed') {
-          const msg = job.error || $LL.appManager.toasts.installFailed()
-          installOutput = `Error: ${msg}`
-          toastStore.error(msg)
-          break
-        }
-      }
+      await pollInstallJob(jobId)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : $LL.appManager.toasts.installFailed()
       installOutput = `Error: ${msg}`
@@ -338,6 +363,11 @@
                 {$LL.appManager.installer.complete()}
               </span>
               <pre class="bg-black/80 border border-border rounded p-2 text-[11px] text-emerald-400 font-mono whitespace-pre-wrap max-h-48 overflow-y-auto">{installOutput}</pre>
+              {#if installJobId}
+                <Button variant="secondary" size="sm" disabled={isUploading} onclick={checkInstallStatus}>
+                  {$LL.appManager.installer.checkStatus()}
+                </Button>
+              {/if}
             </div>
           {/if}
         </div>

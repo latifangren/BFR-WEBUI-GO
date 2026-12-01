@@ -2619,6 +2619,8 @@ const en = {
 			installing: 'Installing...',
 			grantAll: 'Grant all runtime permissions on install (-g)',
 			complete: 'Installation complete.',
+			timeout: 'Installation is still running. Check its status again shortly.',
+			checkStatus: 'Check status',
 		},
 		list: {
 			title: 'Installed Apps',

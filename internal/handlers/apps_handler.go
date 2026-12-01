@@ -165,8 +165,14 @@ func HandleAppsInstall(w http.ResponseWriter, r *http.Request) {
 	// The total body is capped below at the configured APK limit.
 	r.Body = http.MaxBytesReader(w, r.Body, apps.MaxAPKBytesForUpload())
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
 		appsError(w, http.StatusBadRequest, fmt.Errorf("failed to parse form: %w", err))
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	file, header, err := r.FormFile("apk")
 	if err != nil {
@@ -188,15 +194,21 @@ func HandleAppsInstall(w http.ResponseWriter, r *http.Request) {
 	dest := apps.StagingPath(job.ID)
 	out, err := os.Create(dest)
 	if err != nil {
+		apps.FailInstallUpload(job, err)
 		appsError(w, http.StatusInternalServerError, err)
 		return
 	}
 	if _, err := io.Copy(out, file); err != nil {
 		_ = out.Close()
+		apps.FailInstallUpload(job, err)
 		appsError(w, http.StatusInternalServerError, err)
 		return
 	}
-	_ = out.Close()
+	if err := out.Close(); err != nil {
+		apps.FailInstallUpload(job, err)
+		appsError(w, http.StatusInternalServerError, err)
+		return
+	}
 	logger.Get().Infof("apps", "APK upload received for install job %s (%s, %d bytes)", job.ID, header.Filename, header.Size)
 	apps.StartInstall(job, grantAll)
 	writeAppsJSON(w, http.StatusOK, map[string]interface{}{"success": true, "job_id": job.ID})
