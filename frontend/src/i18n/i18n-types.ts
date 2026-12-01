@@ -8385,7 +8385,7 @@ type RootTranslation = {
 			 */
 			archBodyB: string
 			/**
-			 * ,​ ​e​m​b​e​d​d​e​d​ ​d​i​r​e​c​t​l​y​ ​i​n​t​o​ ​a​ ​s​i​n​g​l​e​ ​s​e​l​f​-​c​o​n​t​a​i​n​e​d​ ​G​o​ ​b​i​n​a​r​y​ ​(​~​1​0​-​1​2​M​B​)​ ​w​i​t​h​ ​n​e​a​r​-​z​e​r​o​ ​i​d​l​e​ ​C​P​U​ ​a​n​d​ ​t​i​n​y​ ​R​A​M​ ​c​o​n​s​u​m​p​t​i​o​n​ ​o​n​ ​A​n​d​r​o​i​d​ ​d​e​v​i​c​e​s​.
+			 * ,​ ​e​m​b​e​d​d​e​d​ ​d​i​r​e​c​t​l​y​ ​i​n​t​o​ ​a​ ​s​i​n​g​l​e​ ​s​e​l​f​-​c​o​n​t​a​i​n​e​d​ ​G​o​ ​b​i​n​a​r​y​ ​w​i​t​h​ ​m​e​a​s​u​r​e​d​ ​f​o​o​t​p​r​i​n​t​ ​v​a​r​y​i​n​g​ ​b​y​ ​b​u​i​l​d​ ​f​l​a​v​o​r​ ​a​n​d​ ​A​n​d​r​o​i​d​ ​d​e​v​i​c​e​.
 			 */
 			archBodyC: string
 		}
@@ -20775,7 +20775,7 @@ export type TranslationFunctions = {
 			 */
 			archBodyB: () => LocalizedString
 			/**
-			 * , embedded directly into a single self-contained Go binary (~10-12MB) with near-zero idle CPU and tiny RAM consumption on Android devices.
+			 * , embedded directly into a single self-contained Go binary with measured footprint varying by build flavor and Android device.
 			 */
 			archBodyC: () => LocalizedString
 		}

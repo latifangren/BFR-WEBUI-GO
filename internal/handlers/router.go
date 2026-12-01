@@ -134,7 +134,7 @@ func RegisterRoutes(mux *http.ServeMux, authMgr *auth.Manager) {
 			if f, err := distFS.Open(reqPath); err == nil {
 				_ = f.Close()
 				if strings.HasPrefix(r.URL.Path, "/assets/") {
-					w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

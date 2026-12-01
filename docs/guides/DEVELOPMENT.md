@@ -6,7 +6,7 @@ This guide explains how to set up, build, test, and contribute to **BFR-WEBUI-GO
 
 ## 🛠️ Development Prerequisites
 
-- **Go**: Version 1.22 or newer (1.24+ recommended).
+- **Go**: Version 1.26.0 or newer (the minimum required by `go.mod`).
 - **Bun or Node.js**: Bun (recommended) or Node.js 20+ (for frontend development & compilation).
 - **Git**: For source version control.
 - **Android Device or Emulator**: Rooted with Magisk, KernelSU, or APatch (for testing on real hardware over ADB).
@@ -15,7 +15,7 @@ This guide explains how to set up, build, test, and contribute to **BFR-WEBUI-GO
 
 ## 🚀 Building & Cross-Compiling
 
-The project uses Go's `embed.FS` (`frontend/embed.go`) to embed the compiled frontend bundle into a single self-contained binary (~10-12MB).
+The project uses Go's `embed.FS` (`frontend/embed.go`) to embed the compiled frontend bundle into a single self-contained binary. Binary size depends on the build flavor and toolchain; see the Pixel 5 reference measurements in the README.
 
 ### 1. Build the Frontend Distribution
 ```bash

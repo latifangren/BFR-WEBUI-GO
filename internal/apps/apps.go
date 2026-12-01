@@ -188,6 +188,32 @@ var (
 	jobs   = make(map[string]*Job)
 )
 
+// Keep a bounded history so completed job output does not accumulate for the
+// lifetime of the daemon. Running jobs are never evicted.
+const maxCompletedJobs = 100
+
+func pruneCompletedJobsLocked() {
+	for {
+		completed := 0
+		var oldestID string
+		var oldestDoneAt time.Time
+		for id, job := range jobs {
+			if job.Status != "done" && job.Status != "failed" {
+				continue
+			}
+			completed++
+			if oldestID == "" || job.DoneAt.Before(oldestDoneAt) {
+				oldestID = id
+				oldestDoneAt = job.DoneAt
+			}
+		}
+		if completed <= maxCompletedJobs {
+			return
+		}
+		delete(jobs, oldestID)
+	}
+}
+
 func newJob(kind, pkg string) *Job {
 	j := &Job{
 		ID:        fmt.Sprintf("%s-%d", kind, now().UnixNano()),
@@ -213,6 +239,7 @@ func finishJob(j *Job, output string, err error) {
 		j.Status = "done"
 	}
 	j.DoneAt = now()
+	pruneCompletedJobsLocked()
 }
 
 func setJobProgress(j *Job, progress string) {

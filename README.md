@@ -1,20 +1,20 @@
 # BFR-WEBUI-GO
 
 > **Ultra-Lightweight, High-Performance Android System Control Panel & WebUI**  
-> Specially engineered as a 100% offline-ready Magisk / KernelSU / APatch module. Built with a modular native Go backend and a modern Svelte 5 + TypeScript + Tailwind CSS frontend embedded into a single self-contained binary (~10-12MB).
+> Specially engineered as a 100% offline-ready Magisk / KernelSU / APatch module. Built with a modular native Go backend and a modern Svelte 5 + TypeScript + Tailwind CSS frontend embedded into a single self-contained binary.
 
 ---
 
 ## 📊 Empirical Resource Footprint (Pixel 5 ARM64)
 
-Benchmarked directly on live Android target hardware:
+These are previously reported Pixel 5 ARM64 measurements. The build revision and measurement procedure are not recorded here, so treat them as reference figures rather than a reproducible baseline.
 
 | Metric | Measured Value | Architecture Highlights |
 | :--- | :--- | :--- |
 | **Binary Footprint** | **~16 MB** | **100% Standalone** (Single compiled binary, zero Python/Node.js runtime dependencies) |
 | **Physical RSS RAM** | **~21 MB** | **Ultra-Efficient** (Runs smoothly on low-end 2GB/3GB RAM Android devices) |
 | **Private PSS RAM** | **~11 MB** | Extremely low dedicated memory footprint |
-| **Idle CPU Usage** | **0.0% - 0.2%** | Minimal kernel context switches, zero background polling overhead |
+| **Idle CPU Usage** | **0.0% - 0.2%** | **Reported idle range; telemetry polling runs while relevant dashboard tabs are active** |
 | **Swap / Storage Wear** | **0 KB** | Zero disk write thrashing, protects eMMC / UFS flash lifespan |
 
 ---
@@ -94,7 +94,7 @@ BFR-WEBUI-GO Architecture
 │   └── Vite (Optimized production asset pipeline)
 │
 └── Backend (Go Native Module)
-    ├── Go 1.22+ (Native concurrency & low memory overhead)
+    ├── Go 1.26.0+ (Native concurrency & low memory overhead)
     ├── Standard Library HTTP Mux & Middleware (Gzip, CSRF, Rate Limiter)
     ├── Subsystem Controllers (charger, network, proxy, terminal, vnstat, modem)
     └── Magisk / KernelSU / APatch Module Runtime (/data/adb/modules/bfr_webui_go)
@@ -139,7 +139,7 @@ BFR-WEBUI-GO Architecture
 2. **Public Core Flavor (`release/no-modem` branch)**: 100% zero proprietary vendor baseband code or strings, retaining generic Cellular & Radio Telemetry (`dumpsys`, SIM routing, 5G thermals) and SMS.
 
 ### Prerequisites
-- **Go**: Version 1.22 or higher
+- **Go**: Version 1.26.0 or newer.
 - **Bun or Node.js**: Bun (recommended) or Node.js 18+ (pnpm/npm)
 
 ### One-Click Build & Packaging

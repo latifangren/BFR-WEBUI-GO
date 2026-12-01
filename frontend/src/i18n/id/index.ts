@@ -2226,7 +2226,7 @@ const id = {
 			license: 'Lisensi',
 			archBodyA: 'Diarsitektur ulang dengan backend Go native, ',
 			archBodyB: ', dan ',
-			archBodyC: ', tertanam langsung dalam satu binary Go mandiri (~10-12MB) dengan CPU idle nyaris nol dan konsumsi RAM kecil di perangkat Android.',
+			archBodyC: ', tertanam langsung dalam satu binary Go mandiri dengan footprint yang bervariasi menurut flavor build dan perangkat Android.',
 		},
 		features: {
 			title: 'Fitur Utama Modul Magisk',

@@ -2226,7 +2226,7 @@ const en = {
 			license: 'License',
 			archBodyA: 'Re-architected with native Go backend, ',
 			archBodyB: ', and ',
-			archBodyC: ', embedded directly into a single self-contained Go binary (~10-12MB) with near-zero idle CPU and tiny RAM consumption on Android devices.',
+			archBodyC: ', embedded directly into a single self-contained Go binary with measured footprint varying by build flavor and Android device.',
 		},
 		features: {
 			title: 'Magisk Module Key Features',
