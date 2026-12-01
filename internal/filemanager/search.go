@@ -14,23 +14,43 @@ import (
 )
 
 func SearchFiles(rootDir string, query string) ([]FileInfo, error) {
+	files, _, err := SearchFilesBounded(rootDir, query)
+	return files, err
+}
+
+// SearchFilesBounded limits both returned results and walked entries so sparse
+// searches cannot traverse an unbounded tree in one request.
+func SearchFilesBounded(rootDir string, query string) ([]FileInfo, bool, error) {
 	cleanRoot, err := SanitizePath(rootDir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	queryLower := strings.ToLower(query)
 	var results []FileInfo
 	const maxResults = 500
+	const maxScannedEntries = 10000
+	var scannedEntries int
+	truncated := false
 
-	err = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+	err = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			truncated = true
 			return nil
+		}
+		scannedEntries++
+		if scannedEntries > maxScannedEntries {
+			truncated = true
+			return filepath.SkipAll
 		}
 
 		if queryLower == "" || strings.Contains(strings.ToLower(d.Name()), queryLower) {
-			info, err := d.Info()
-			if err == nil {
+			info, infoErr := d.Info()
+			if infoErr == nil {
+				if len(results) == maxResults {
+					truncated = true
+					return filepath.SkipAll
+				}
 				results = append(results, FileInfo{
 					Name:        info.Name(),
 					Path:        path,
@@ -39,16 +59,12 @@ func SearchFiles(rootDir string, query string) ([]FileInfo, error) {
 					ModTime:     info.ModTime(),
 					Permissions: info.Mode().String(),
 				})
-
-				if len(results) >= maxResults {
-					return filepath.SkipAll
-				}
 			}
 		}
 		return nil
 	})
 
-	return results, err
+	return results, truncated, err
 }
 
 func GetStorageUsage() (total, free, used int64, percent float64, err error) {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"bfr-webui-go/internal/bufferpool"
 	"bfr-webui-go/internal/config"
@@ -96,6 +97,13 @@ func CopyPath(src, dst string) error {
 	}
 
 	if info.IsDir() {
+		rel, err := filepath.Rel(cleanSrc, cleanDst)
+		if err != nil {
+			return fmt.Errorf("resolve copy destination: %w", err)
+		}
+		if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+			return fmt.Errorf("cannot copy a directory into itself: %s", dst)
+		}
 		return copyDirRecursive(cleanSrc, cleanDst)
 	}
 	return copyFileSingle(cleanSrc, cleanDst)

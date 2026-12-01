@@ -8845,6 +8845,10 @@ type RootTranslation = {
 			 */
 			searchFound: RequiredParams<'count' | 'query'>
 			/**
+			 * S​e​a​r​c​h​ ​s​t​o​p​p​e​d​ ​a​t​ ​a​ ​s​a​f​e​t​y​ ​l​i​m​i​t​;​ ​t​h​e​s​e​ ​r​e​s​u​l​t​s​ ​m​a​y​ ​b​e​ ​i​n​c​o​m​p​l​e​t​e​.
+			 */
+			searchPartial: string
+			/**
 			 * C​l​e​a​r​ ​S​e​a​r​c​h
 			 */
 			clearSearch: string
@@ -8978,6 +8982,10 @@ type RootTranslation = {
 			 * R​e​n​a​m​e
 			 */
 			rename: string
+			/**
+			 * L​o​a​d​ ​n​e​x​t​ ​2​0​0​ ​f​i​l​e​s
+			 */
+			loadMore: string
 		}
 		modals: {
 			editor: {
@@ -9733,7 +9741,13 @@ type RootTranslation = {
 			 * I​n​s​t​a​l​l​a​t​i​o​n​ ​c​o​m​p​l​e​t​e​.
 			 */
 			complete: string
+			/**
+			 * I​n​s​t​a​l​l​a​t​i​o​n​ ​i​s​ ​s​t​i​l​l​ ​r​u​n​n​i​n​g​.​ ​C​h​e​c​k​ ​i​t​s​ ​s​t​a​t​u​s​ ​a​g​a​i​n​ ​s​h​o​r​t​l​y​.
+			 */
 			timeout: string
+			/**
+			 * C​h​e​c​k​ ​s​t​a​t​u​s
+			 */
 			checkStatus: string
 		}
 		list: {
@@ -21205,6 +21219,10 @@ export type TranslationFunctions = {
 			 */
 			searchFound: (arg: { count: unknown, query: unknown }) => LocalizedString
 			/**
+			 * Search stopped at a safety limit; these results may be incomplete.
+			 */
+			searchPartial: () => LocalizedString
+			/**
 			 * Clear Search
 			 */
 			clearSearch: () => LocalizedString
@@ -21332,6 +21350,10 @@ export type TranslationFunctions = {
 			 * Rename
 			 */
 			rename: () => LocalizedString
+			/**
+			 * Load next 200 files
+			 */
+			loadMore: () => LocalizedString
 		}
 		modals: {
 			editor: {
@@ -22062,7 +22084,13 @@ export type TranslationFunctions = {
 			 * Installation complete.
 			 */
 			complete: () => LocalizedString
+			/**
+			 * Installation is still running. Check its status again shortly.
+			 */
 			timeout: () => LocalizedString
+			/**
+			 * Check status
+			 */
 			checkStatus: () => LocalizedString
 		}
 		list: {

@@ -2349,6 +2349,7 @@ const id = {
 			searchPlaceholder: 'Cari direktori...',
 			searching: 'Mencari',
 			searchFound: 'Ditemukan {count} entri yang cocok dengan "{query}"',
+				searchPartial: 'Pencarian dihentikan pada batas aman; hasil ini mungkin belum lengkap.',
 			clearSearch: 'Bersihkan Pencarian',
 			selectedCount: '{count} dipilih',
 			copyTo: 'Salin ke {name}',
@@ -2384,6 +2385,7 @@ const id = {
 			permissionsChmod: 'Izin (Chmod)',
 			permissions: 'Izin',
 			rename: 'Ubah Nama',
+				loadMore: 'Muat 200 file berikutnya',
 		},
 		modals: {
 			editor: {

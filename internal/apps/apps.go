@@ -107,8 +107,6 @@ var (
 	// rePackageName is the strict allowlist for any package name that
 	// reaches a shell command. Anything else is rejected before exec.
 	rePackageName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`)
-	// reSimpleName allows single-segment names (used for split names, never for packages).
-	reSimpleName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 )
 
 var (

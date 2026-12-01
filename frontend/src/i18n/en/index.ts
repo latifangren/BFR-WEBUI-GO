@@ -2349,6 +2349,7 @@ const en = {
 			searchPlaceholder: 'Search directory...',
 			searching: 'Searching',
 			searchFound: 'Found {count} entries matching query "{query}"',
+				searchPartial: 'Search stopped at a safety limit; these results may be incomplete.',
 			clearSearch: 'Clear Search',
 			selectedCount: '{count} selected',
 			copyTo: 'Copy to {name}',
@@ -2384,6 +2385,7 @@ const en = {
 			permissionsChmod: 'Permissions (Chmod)',
 			permissions: 'Permissions',
 			rename: 'Rename',
+				loadMore: 'Load next 200 files',
 		},
 		modals: {
 			editor: {
