@@ -21,7 +21,6 @@ type DiskPartition struct {
 	UsedPct float64 `json:"used_pct"`
 }
 
-
 type LoadAverage struct {
 	Load1  float64 `json:"load1"`
 	Load5  float64 `json:"load5"`
@@ -88,7 +87,6 @@ type Stats struct {
 	NetworkDetail  NetworkDetail   `json:"network_detail"`
 }
 
-
 type staticHardwareInfo struct {
 	model         string
 	androidVer    string
@@ -104,7 +102,6 @@ type staticHardwareInfo struct {
 	webuiVersion  string
 }
 
-
 var (
 	statsCacheMu   sync.RWMutex
 	cachedStats    Stats
@@ -114,6 +111,7 @@ var (
 	staticInfoOnce sync.Once
 	monitorOnce    sync.Once
 )
+
 func getStaticHardwareInfo() staticHardwareInfo {
 	staticInfoOnce.Do(func() {
 		model := getProp("ro.product.model")
@@ -138,6 +136,11 @@ func getStaticHardwareInfo() staticHardwareInfo {
 	return staticInfo
 }
 
+const (
+	fastStatsInterval = 2 * time.Second
+	slowStatsInterval = 30 * time.Second
+)
+
 func StartBackgroundMonitor() {
 	monitorOnce.Do(func() {
 		go func() {
@@ -146,31 +149,54 @@ func StartBackgroundMonitor() {
 					logger.Get().Errorf("sysinfo", "Background monitor recovered from panic: %v", r)
 				}
 			}()
-			if s, err := buildStats(); err == nil {
-				statsCacheMu.Lock()
-				cachedStats = s
-				lastStatsCache = time.Now()
-				statsCacheMu.Unlock()
+
+			stats, err := buildStats()
+			if err != nil {
+				logger.Get().Errorf("sysinfo", "Initial stats collection failed: %v", err)
+				stats = Stats{}
+				updateFastStats(&stats)
+				updateSlowStats(&stats)
 			}
-			ticker := time.NewTicker(1500 * time.Millisecond)
-			defer ticker.Stop()
-			for range ticker.C {
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							logger.Get().Errorf("sysinfo", "Background monitor ticker loop recovered from panic: %v", r)
-						}
+			publishStats(stats)
+
+			fastTicker := time.NewTicker(fastStatsInterval)
+			defer fastTicker.Stop()
+			slowTicker := time.NewTicker(slowStatsInterval)
+			defer slowTicker.Stop()
+
+			for {
+				select {
+				case <-fastTicker.C:
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								logger.Get().Errorf("sysinfo", "Fast stats update recovered from panic: %v", r)
+							}
+						}()
+						updateFastStats(&stats)
+						publishStats(stats)
 					}()
-					if s, err := buildStats(); err == nil {
-						statsCacheMu.Lock()
-						cachedStats = s
-						lastStatsCache = time.Now()
-						statsCacheMu.Unlock()
-					}
-				}()
+				case <-slowTicker.C:
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								logger.Get().Errorf("sysinfo", "Slow stats update recovered from panic: %v", r)
+							}
+						}()
+						updateSlowStats(&stats)
+						publishStats(stats)
+					}()
+				}
 			}
 		}()
 	})
+}
+
+func publishStats(stats Stats) {
+	statsCacheMu.Lock()
+	cachedStats = stats
+	lastStatsCache = time.Now()
+	statsCacheMu.Unlock()
 }
 
 func init() {
@@ -193,7 +219,14 @@ func GetStats() (Stats, error) {
 
 func buildStats() (Stats, error) {
 	var s Stats
+	updateFastStats(&s)
+	updateSlowStats(&s)
+	return s, nil
+}
 
+// updateFastStats refreshes values that are cheap to read and benefit from
+// near-real-time updates.
+func updateFastStats(s *Stats) {
 	overallUsage, cores := getCPUStats()
 	s.CPUUsage = overallUsage
 	s.CPUCores = cores
@@ -207,11 +240,9 @@ func buildStats() (Stats, error) {
 	s.BatteryTemp = s.BatteryDetail.Temp
 
 	s.Thermals = getThermalZones()
-	// Calculate average CPU thermal temperature
 	var cpuThermalSum float64
 	var cpuThermalCount int
 	for _, tz := range s.Thermals {
-		// Only average genuine CPU/SoC zones
 		lowerName := strings.ToLower(tz.Name)
 		if strings.Contains(lowerName, "cpu") || strings.Contains(lowerName, "soc") || strings.Contains(lowerName, "ap-therm") || strings.Contains(lowerName, "ap_therm") {
 			cpuThermalSum += tz.Temp
@@ -221,14 +252,22 @@ func buildStats() (Stats, error) {
 	if cpuThermalCount > 0 {
 		s.CPUTemp = cpuThermalSum / float64(cpuThermalCount)
 	} else if len(s.Thermals) > 0 {
-		// Fallback to first zone
 		s.CPUTemp = s.Thermals[0].Temp
 	} else {
-		// Fallback to battery temperature if no CPU thermals found
 		s.CPUTemp = s.BatteryTemp
 	}
 
+	s.LoadAvg = getLoadAvg()
+	s.NetRx, s.NetTx = getNetDevBytes()
+	s.ServerTime = getServerTime()
+	s.LocalTime = getAndroidLocalTime()
+}
+
+// updateSlowStats refreshes values that require process scans, storage queries,
+// or Android service commands and do not need sub-second updates.
+func updateSlowStats(s *Stats) {
 	s.Disks = getDiskPartitions()
+	s.DiskTotal, s.DiskFree, s.DiskUsed, s.DiskUsedPct = 0, 0, 0, 0
 	for _, d := range s.Disks {
 		if d.Path == "/data" || s.DiskTotal == 0 {
 			s.DiskTotal = d.Total
@@ -238,9 +277,7 @@ func buildStats() (Stats, error) {
 		}
 	}
 
-	s.LoadAvg = getLoadAvg()
 	s.ActiveServices = getActiveServices()
-
 	info := getStaticHardwareInfo()
 	s.Model = info.model
 	s.AndroidVer = info.androidVer
@@ -259,15 +296,9 @@ func buildStats() (Stats, error) {
 	s.SELinux = getSELinux()
 	s.MTU = getMTU()
 	s.DefaultTTL = getDefaultTTL()
-	s.ServerTime = getServerTime()
-	s.LocalTime = getAndroidLocalTime()
 	s.Hostname = getHostname()
-	s.NetRx, s.NetTx = getNetDevBytes()
 	s.NetworkDetail = getNetworkDetail()
-
-	return s, nil
 }
-
 
 func getUptime() float64 {
 	data, err := os.ReadFile("/proc/uptime")
@@ -281,7 +312,6 @@ func getUptime() float64 {
 	}
 	return 0
 }
-
 
 func getProp(prop string) string {
 	return runCmdTimeout(3*time.Second, "getprop", prop)
@@ -301,7 +331,6 @@ func getLoadAvg() LoadAverage {
 	}
 	return l
 }
-
 
 func checkService(name, key string, port int, processNames ...string) ServiceStatus {
 	running := false
@@ -488,7 +517,6 @@ func getDeviceCodename() string {
 	return dev
 }
 
-
 func getScreenResolution() string {
 	out := runCmdTimeout(2*time.Second, "wm", "size")
 	if out != "" {
@@ -515,7 +543,6 @@ func getScreenDensity() string {
 	return "Unknown"
 }
 
-
 func getAndroidLocalTime() string {
 	tz := getProp("persist.sys.timezone")
 	if tz == "" {
@@ -527,4 +554,3 @@ func getAndroidLocalTime() string {
 	}
 	return time.Now().In(loc).Format("2006-01-02 15:04:05 MST")
 }
-
