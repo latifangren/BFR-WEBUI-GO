@@ -672,9 +672,7 @@ func runCoreCheck(args []string, env []string) ([]byte, error) {
 
 func launchCoreProcess(args []string, env []string, logFile, pidFile string) (int, error) {
 	var cmdParts []string
-	for _, e := range env {
-		cmdParts = append(cmdParts, e)
-	}
+	cmdParts = append(cmdParts, env...)
 	for _, a := range args {
 		cmdParts = append(cmdParts, shellQuote(a))
 	}

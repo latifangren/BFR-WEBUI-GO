@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -214,8 +213,4 @@ func cronFieldMatches(field string, value, min, max int) bool {
 		}
 	}
 	return false
-}
-
-func loggerWarn(format string, args ...interface{}) {
-	BroadcastLog("[BFR-Go] " + fmt.Sprintf(format, args...))
 }
