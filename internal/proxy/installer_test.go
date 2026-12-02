@@ -145,6 +145,43 @@ func TestFetchLatestCoreVersionFallsBackOnAPIRateLimit(t *testing.T) {
 	}
 }
 
+func TestFetchLatestHysteriaVersionHandlesNestedTagAndRepoRename(t *testing.T) {
+	spec, ok := proxy.LookupCoreSpec("hysteria", "")
+	if !ok {
+		t.Fatal("expected Hysteria core spec")
+	}
+	// Verify GitHub's repository-owner redirect is followed before resolving Hysteria's app/v* tag.
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}
+		switch {
+		case strings.EqualFold(req.URL.Hostname(), "api.github.com"):
+			resp.StatusCode = http.StatusForbidden
+			resp.Body = io.NopCloser(strings.NewReader(`{"message":"API rate limit exceeded"}`))
+			return resp, nil
+		case strings.EqualFold(req.URL.Hostname(), "github.com") && req.URL.Path == "/apernet/hysteria/releases/latest":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "https://github.com/HyNetworks/hysteria/releases/latest")
+			return resp, nil
+		case strings.EqualFold(req.URL.Hostname(), "github.com") && req.URL.Path == "/HyNetworks/hysteria/releases/latest":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "https://github.com/apernet/hysteria/releases/tag/app/v2.14.0")
+			return resp, nil
+		default:
+			return nil, fmt.Errorf("unexpected URL: %s", req.URL)
+		}
+	})}
+	restoreClient := proxy.SetCoreHTTPClientForTest(client)
+	defer restoreClient()
+
+	version, err := proxy.FetchLatestCoreVersion(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("FetchLatestCoreVersion failed with Hysteria's nested release tag: %v", err)
+	}
+	if version != "v2.14.0" {
+		t.Fatalf("expected normalized Hysteria version v2.14.0, got %q", version)
+	}
+}
+
 func TestInstallCoreSyncAndLifecycle(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Setenv("BFR_BOX_BASE", tempDir)

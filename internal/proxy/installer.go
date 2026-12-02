@@ -414,10 +414,18 @@ func fetchLatestReleaseTagFromPage(ctx context.Context, spec CoreSpec) (string, 
 			return errors.New("redirect to an untrusted GitHub release host refused")
 		}
 		parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
-		if len(parts) != 5 || !strings.EqualFold(parts[0], repoParts[0]) || !strings.EqualFold(parts[1], repoParts[1]) || parts[2] != "releases" || parts[3] != "tag" || parts[4] == "" {
+		if len(parts) >= 4 && parts[0] != "" && parts[1] != "" && parts[2] == "releases" && parts[3] == "latest" && len(parts) == 4 {
+			return nil // GitHub may redirect renamed repositories before redirecting to the release tag.
+		}
+		if len(parts) < 5 || parts[0] == "" || parts[1] == "" || parts[2] != "releases" || parts[3] != "tag" {
 			return errors.New("GitHub latest-release redirect did not identify a release tag")
 		}
-		tag, err = url.PathUnescape(parts[4])
+		for _, segment := range parts[4:] {
+			if segment == "" {
+				return errors.New("GitHub latest-release redirect contained an empty tag segment")
+			}
+		}
+		tag, err = url.PathUnescape(strings.Join(parts[4:], "/"))
 		if err != nil || strings.TrimSpace(tag) == "" {
 			return errors.New("GitHub latest-release redirect contained an invalid tag")
 		}
