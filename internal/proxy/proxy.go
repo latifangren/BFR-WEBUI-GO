@@ -169,7 +169,13 @@ func getCandidateCorePaths() []string {
 	boxPath := GetBoxBasePath()
 	clashPath := GetClashBasePath()
 	paths := []string{
+		boxPath + "/bin/xclash/mihomo",
 		boxPath + "/bin/mihomo",
+		boxPath + "/bin/sing-box",
+		boxPath + "/bin/xray",
+		boxPath + "/bin/v2fly",
+		boxPath + "/bin/hysteria",
+		boxPath + "/bin/xclash/premium",
 		clashPath + "/clash",
 		"/data/adb/modules/box4magisk/bin/mihomo",
 		"/data/adb/modules/clash_for_magisk/bin/clash",
@@ -181,7 +187,7 @@ func getCandidateCorePaths() []string {
 		seen[p] = true
 	}
 	// 1. Dynamic PATH lookup
-	for _, coreName := range []string{"mihomo", "clash"} {
+	for _, coreName := range []string{"mihomo", "sing-box", "xray", "v2fly", "hysteria", "clash"} {
 		if path, err := exec.LookPath(coreName); err == nil && path != "" {
 			if !seen[path] {
 				seen[path] = true
@@ -190,14 +196,14 @@ func getCandidateCorePaths() []string {
 		}
 	}
 
-	// 2. Scan Magisk / Root modules directory for bin/mihomo and bin/clash
+	// 2. Scan Magisk / Root modules directory for known cores
 	modulesDir := "/data/adb/modules"
 	if entries, err := os.ReadDir(modulesDir); err == nil {
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
 			}
-			for _, coreName := range []string{"mihomo", "clash"} {
+			for _, coreName := range []string{"mihomo", "sing-box", "xray", "v2fly", "hysteria", "clash"} {
 				candPath := filepath.Join(modulesDir, entry.Name(), "bin", coreName)
 				if !seen[candPath] {
 					if _, err := os.Stat(candPath); err == nil {
@@ -212,6 +218,27 @@ func getCandidateCorePaths() []string {
 	return paths
 }
 
+func inferCoreNameFromPath(p string) string {
+	lower := strings.ToLower(p)
+	base := strings.ToLower(filepath.Base(p))
+	switch {
+	case strings.Contains(lower, "mihomo") || base == "mihomo":
+		return "mihomo"
+	case strings.Contains(lower, "sing-box") || base == "sing-box":
+		return "sing-box"
+	case strings.Contains(lower, "xray") || base == "xray":
+		return "xray"
+	case strings.Contains(lower, "v2fly") || strings.Contains(lower, "v2ray") || base == "v2fly" || base == "v2ray":
+		return "v2fly"
+	case strings.Contains(lower, "hysteria") || base == "hysteria":
+		return "hysteria"
+	case strings.Contains(lower, "clash") || base == "clash" || base == "premium":
+		return "clash"
+	default:
+		return "mihomo"
+	}
+}
+
 func DetectCores() []CoreInfo {
 	var list []CoreInfo
 	paths := getCandidateCorePaths()
@@ -223,10 +250,7 @@ func DetectCores() []CoreInfo {
 		}
 		seenPaths[p] = true
 
-		name := "mihomo"
-		if strings.Contains(strings.ToLower(p), "clash") {
-			name = "clash"
-		}
+		name := inferCoreNameFromPath(p)
 		info := CoreInfo{
 			Name: name,
 			Path: p,
@@ -323,6 +347,27 @@ func getMemoryUsage(pid int) string {
 }
 
 func ControlService(action string) error {
+	if !useLegacyBoxScripts() {
+		switch action {
+		case "start":
+			return StartNativeService()
+		case "stop":
+			return StopNativeService()
+		case "restart":
+			_ = StopNativeService()
+			return StartNativeService()
+		case "renew", "renew_firewall":
+			return RenewTransparentFirewall()
+		case "disable_firewall":
+			settings, _ := LoadBoxSettings()
+			err := DisableTransparentFirewall(settings)
+			st := LoadRuntimeState()
+			st.FirewallEnabled = false
+			saveRuntimeState(st)
+			return err
+		}
+	}
+
 	var cmdStr string
 	switch action {
 	case "start":
@@ -457,6 +502,14 @@ func SetMode(mode string) error {
 }
 
 func DetectConfigPath() string {
+	settings, err := LoadBoxSettings()
+	if err == nil {
+		if spec, ok := LookupCoreSpec(settings.BinName, settings.XClashOption); ok {
+			if p, exists := ResolveCoreConfigPath(spec); exists || p != "" {
+				return p
+			}
+		}
+	}
 	// L-4: allow overriding base paths via environment variables.
 	boxPath := GetBoxBasePath()
 	clashPath := GetClashBasePath()

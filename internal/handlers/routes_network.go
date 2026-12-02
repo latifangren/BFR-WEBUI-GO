@@ -15,6 +15,9 @@ func registerNetworkRoutes(rc *routeContext) {
 
 	// Proxy / Clash / Mihomo URLs
 	rc.mux.HandleFunc("/api/proxy/status", rc.wrap(HandleProxyStatus, true))
+	rc.mux.HandleFunc("/api/proxy/cores", rc.wrap(HandleProxyCores, true))
+	rc.mux.HandleFunc("/api/proxy/cores/jobs", rc.wrap(HandleProxyCoreJobs, true))
+	rc.mux.HandleFunc("/api/proxy/network-state", rc.wrap(HandleProxyNetworkState, true))
 	rc.mux.HandleFunc("/api/proxy/control", rc.wrap(HandleProxyControl, true))
 	rc.mux.HandleFunc("/api/proxy/settings", rc.wrap(HandleProxySettings, true))
 	rc.mux.HandleFunc("/api/proxy/apps", rc.wrap(HandleProxyApps, true))
