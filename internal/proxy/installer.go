@@ -343,11 +343,19 @@ func FetchLatestCoreVersion(ctx context.Context, spec CoreSpec) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch release metadata: %w", err)
 	}
-	defer resp.Body.Close()
-
+	if resp.StatusCode == http.StatusForbidden {
+		resp.Body.Close()
+		if version, fallbackErr := fetchLatestReleaseTagFromPage(ctx, spec); fallbackErr == nil {
+			return version, nil
+		} else {
+			return "", fmt.Errorf("release metadata returned HTTP 403 and GitHub release-page fallback failed: %w", fallbackErr)
+		}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer resp.Body.Close()
 		return "", fmt.Errorf("release metadata returned HTTP %d", resp.StatusCode)
 	}
+	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
@@ -369,6 +377,61 @@ func FetchLatestCoreVersion(ctx context.Context, spec CoreSpec) (string, error) 
 	}
 
 	return "", errors.New("could not parse tag_name from release metadata")
+}
+
+func fetchLatestReleaseTagFromPage(ctx context.Context, spec CoreSpec) (string, error) {
+	apiURL, err := url.Parse(spec.ReleaseAPI)
+	if err != nil || apiURL.Scheme != "https" || !strings.EqualFold(apiURL.Hostname(), "api.github.com") {
+		return "", errors.New("release API is not an allowlisted GitHub endpoint")
+	}
+	apiParts := strings.Split(strings.Trim(apiURL.Path, "/"), "/")
+	if len(apiParts) != 5 || apiParts[0] != "repos" || apiParts[3] != "releases" || apiParts[4] != "latest" {
+		return "", errors.New("release API path is not a latest-release endpoint")
+	}
+	repoURL, err := url.Parse(spec.Repo)
+	if err != nil || repoURL.Scheme != "https" || !strings.EqualFold(repoURL.Hostname(), "github.com") {
+		return "", errors.New("core repository is not an allowlisted GitHub URL")
+	}
+	repoParts := strings.Split(strings.Trim(repoURL.Path, "/"), "/")
+	if len(repoParts) != 2 || !strings.EqualFold(apiParts[1], repoParts[0]) || !strings.EqualFold(apiParts[2], repoParts[1]) {
+		return "", errors.New("release API and core repository do not match")
+	}
+
+	pageURL := "https://github.com/" + url.PathEscape(repoParts[0]) + "/" + url.PathEscape(repoParts[1]) + "/releases/latest"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "BFR-WebUI-Go")
+
+	var tag string
+	pageClient := *coreHTTPClient
+	pageClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects while resolving latest release")
+		}
+		if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Hostname(), "github.com") || req.URL.User != nil {
+			return errors.New("redirect to an untrusted GitHub release host refused")
+		}
+		parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
+		if len(parts) != 5 || !strings.EqualFold(parts[0], repoParts[0]) || !strings.EqualFold(parts[1], repoParts[1]) || parts[2] != "releases" || parts[3] != "tag" || parts[4] == "" {
+			return errors.New("GitHub latest-release redirect did not identify a release tag")
+		}
+		tag, err = url.PathUnescape(parts[4])
+		if err != nil || strings.TrimSpace(tag) == "" {
+			return errors.New("GitHub latest-release redirect contained an invalid tag")
+		}
+		return http.ErrUseLastResponse
+	}
+	resp, err := pageClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if tag != "" {
+		return normalizeReleaseTag(spec.ID, tag), nil
+	}
+	return "", fmt.Errorf("GitHub release page returned HTTP %d without a latest-release tag redirect", resp.StatusCode)
 }
 
 func normalizeReleaseTag(id CoreID, tag string) string {

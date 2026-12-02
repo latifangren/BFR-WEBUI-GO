@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,6 +110,38 @@ func TestResolveCoreAssetURLAllCores(t *testing.T) {
 	}
 	if _, _, err := proxy.ResolveCoreAssetURL(legacyClash, "v1.0.0", "arm64"); err == nil {
 		t.Errorf("expected legacy clash download resolution to fail because upstream repo is deleted")
+	}
+}
+
+func TestFetchLatestCoreVersionFallsBackOnAPIRateLimit(t *testing.T) {
+	spec, ok := proxy.LookupCoreSpec("mihomo", "")
+	if !ok {
+		t.Fatal("expected Mihomo core spec")
+	}
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}
+		switch {
+		case strings.EqualFold(req.URL.Hostname(), "api.github.com"):
+			resp.StatusCode = http.StatusForbidden
+			resp.Body = io.NopCloser(strings.NewReader(`{"message":"API rate limit exceeded"}`))
+			return resp, nil
+		case strings.EqualFold(req.URL.Hostname(), "github.com") && req.URL.Path == "/MetaCubeX/mihomo/releases/latest":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34")
+			return resp, nil
+		default:
+			return nil, fmt.Errorf("unexpected URL: %s", req.URL)
+		}
+	})}
+	restoreClient := proxy.SetCoreHTTPClientForTest(client)
+	defer restoreClient()
+
+	version, err := proxy.FetchLatestCoreVersion(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("FetchLatestCoreVersion failed with API rate-limit fallback: %v", err)
+	}
+	if version != "v1.19.34" {
+		t.Fatalf("expected fallback version v1.19.34, got %q", version)
 	}
 }
 
