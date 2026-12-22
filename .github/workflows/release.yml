@@ -30,6 +30,12 @@ jobs:
           go-version: '1.26.0'
           cache: false
 
+      - name: Setup Android NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK toolchain
+        run: sdkmanager "ndk;27.0.12077973"
+
       - name: Install Frontend Dependencies
         working-directory: frontend
         run: bun install --frozen-lockfile
@@ -62,8 +68,10 @@ jobs:
         env:
           GOOS: android
           GOARCH: arm64
-          CGO_ENABLED: 0
+          CGO_ENABLED: 1
+          ANDROID_API: 21
         run: |
+          export CC="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang"
           go build -ldflags="-s -w" -o webui .
 
       - name: Package Full Magisk Module Zip
@@ -91,8 +99,10 @@ jobs:
         env:
           GOOS: android
           GOARCH: arm64
-          CGO_ENABLED: 0
+          CGO_ENABLED: 1
+          ANDROID_API: 21
         run: |
+          export CC="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang"
           go build -tags nomodem -ldflags="-s -w" -o webui-nomodem .
 
       - name: Forensic Zero-Leak Security Audit on No-Modem Binary

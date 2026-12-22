@@ -3,19 +3,17 @@ package proxy
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"bfr-webui-go/internal/config"
 	"bfr-webui-go/internal/logger"
 )
 
-// SubsConfig represents Subscription configuration.
 type SubsConfig struct {
 	SubscriptionURLs []string `json:"subscription_urls"`
 	AutoUpdate       bool     `json:"auto_update"`
@@ -23,175 +21,224 @@ type SubsConfig struct {
 	LastUpdated      string   `json:"last_updated"`
 }
 
-// GetSubsConfig loads subscription URLs from settings.ini or clash config.
 func GetSubsConfig() SubsConfig {
-	cfg := SubsConfig{
-		SubscriptionURLs: make([]string, 0),
-		AutoUpdate:       false,
-		IntervalCron:     "0 0,6,12,18 * * *",
+	cfg := SubsConfig{SubscriptionURLs: make([]string, 0), IntervalCron: "0 0,6,12,18 * * *"}
+	settings, _ := LoadBoxSettings()
+	cfg.AutoUpdate = settings.RunCrontab && settings.UpdateSubscription
+	if settings.UpdateInterval != "" {
+		cfg.IntervalCron = settings.UpdateInterval
 	}
-
-	settings, err := LoadBoxSettings()
+	data, err := os.ReadFile(GetSettingsPath())
 	if err == nil {
-		cfg.AutoUpdate = settings.UpdateSubscription
-	}
-
-	// Try reading subscription URLs from settings.ini text
-	path := GetSettingsPath()
-	if data, err := os.ReadFile(path); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "subscription_url_clash=") {
-				val := strings.TrimPrefix(line, "subscription_url_clash=")
-				val = strings.Trim(val, `()"`)
-				for _, u := range strings.Fields(val) {
-					u = strings.Trim(u, `"'`)
-					if strings.HasPrefix(u, "http") {
+				for _, u := range parseSettingsStringList(strings.TrimPrefix(line, "subscription_url_clash=")) {
+					if validateSubscriptionURL(u) == nil {
 						cfg.SubscriptionURLs = append(cfg.SubscriptionURLs, u)
 					}
 				}
 			}
 		}
 	}
-
 	return cfg
 }
 
-// maxSubscriptionBytes caps a downloaded subscription file at 10MB.
 const maxSubscriptionBytes = 10 << 20
 
-// validateSubscriptionURL allows only https URLs whose host is not a
-// loopback, private, link-local or unspecified address. This keeps the
-// validateSubscriptionURL checks that the URL is a valid http or https URL.
 func validateSubscriptionURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("only http and https subscription URLs are allowed")
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("only HTTPS subscription URLs are allowed")
 	}
-	if strings.TrimSpace(u.Hostname()) == "" {
-		return fmt.Errorf("URL missing host")
+	if u.User != nil {
+		return fmt.Errorf("subscription URL must not include credentials")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
+		return fmt.Errorf("local subscription hosts are not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && (!ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+		return fmt.Errorf("non-public subscription address is not allowed")
+	}
+	ips, err := net.LookupIP(host)
+	if err == nil {
+		for _, ip := range ips {
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				return fmt.Errorf("subscription host resolves to a non-public address")
+			}
+		}
 	}
 	return nil
 }
 
-// UpdateSubscriptionNow triggers subscription update via box.tool subs or direct HTTP download.
 func UpdateSubscriptionNow(targetURL string) (string, error) {
-	// 1. Try box.tool if present in BFM scripts
-	boxTool := GetBoxBasePath() + "/scripts/box.tool"
-	if _, err := os.Stat(boxTool); err == nil && config.SUBin != "" && os.Getenv("CI") == "" {
-		cmdStr := fmt.Sprintf("%s -c '%s subs'", config.SUBin, boxTool)
-		out, err := exec.Command(config.SUBin, "-c", cmdStr).CombinedOutput()
-		if err == nil {
-			logger.Get().Infof("proxy", "Subscription updated via box.tool")
-			return string(out), nil
-		}
-	}
-
-	// 2. Direct HTTP download into config.yaml if URL provided
 	if targetURL == "" {
 		cfg := GetSubsConfig()
 		if len(cfg.SubscriptionURLs) > 0 {
 			targetURL = cfg.SubscriptionURLs[0]
 		}
 	}
-
 	if targetURL == "" {
 		return "", fmt.Errorf("no subscription URL configured")
 	}
-
 	if err := validateSubscriptionURL(targetURL); err != nil {
 		return "", err
 	}
-
-	destConfig := DetectConfigPath()
-	if destConfig == "" {
-		destConfig = GetBoxBasePath() + "/clash/config.yaml"
-	}
-
 	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
 	if err != nil {
-		return "", fmt.Errorf("invalid URL: %w", err)
+		return "", err
 	}
-	req.Header.Set("User-Agent", "ClashMeta/1.18.0 Mihomo/1.18.0 BFR/1.2.9")
-
-	client := &http.Client{Timeout: 30 * time.Second}
+	req.Header.Set("User-Agent", "BFR-WebUI-Go")
+	client := &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		return validateSubscriptionURL(req.URL.String())
+	}}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
 	}
-
+	if resp.ContentLength > maxSubscriptionBytes {
+		return "", fmt.Errorf("download too large (maximum 10 MiB)")
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("failed to read response: %w", err)
+		return "", err
 	}
-
-	if len(body) < 100 {
-		return "", fmt.Errorf("downloaded file too small or invalid")
+	if len(body) < 100 || len(body) > maxSubscriptionBytes {
+		return "", fmt.Errorf("subscription has invalid size (%d bytes)", len(body))
 	}
-	if len(body) > maxSubscriptionBytes {
-		return "", fmt.Errorf("downloaded file too large (max 10MB)")
+	dest := DetectConfigPath()
+	if dest == "" {
+		dest = filepath.Join(GetBoxBasePath(), "clash", "config.yaml")
 	}
-
-	dir := filepath.Dir(destConfig)
-	_ = os.MkdirAll(dir, 0755)
-
-	// Write atomically via temp file + rename. There is intentionally no
-	// shell fallback here: interpolating remote content into a shell
-	// heredoc would be a remote-code-execution primitive.
-	tmpPath := destConfig + ".tmp"
-	if err := os.WriteFile(tmpPath, body, 0644); err != nil {
-		return "", fmt.Errorf("write error: %w", err)
+	if err := atomicReplaceWithBackup(dest, body, 0644); err != nil {
+		return "", err
 	}
-	if err := os.Rename(tmpPath, destConfig); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("write error: %w", err)
+	logger.Get().Infof("proxy", "Updated subscription config (%d bytes)", len(body))
+	if LoadRuntimeState().Running {
+		go func() { _ = ControlService("restart") }()
 	}
-
-	logger.Get().Infof("proxy", "Successfully downloaded subscription from %s (%d bytes)", targetURL, len(body))
-
-	// Trigger core restart to apply updated config
-	go func() {
-		_ = ControlService("restart")
-	}()
-
-	return fmt.Sprintf("Successfully updated config from %s (%d bytes). Restarting proxy...", targetURL, len(body)), nil
+	return fmt.Sprintf("Updated subscription config (%d bytes).", len(body)), nil
 }
 
-// UpdateGeoXNow updates GeoIP and GeoSite database files.
 func UpdateGeoXNow() (string, error) {
-	// 1. Try box.tool geox
-	boxTool := GetBoxBasePath() + "/scripts/box.tool"
-	if _, err := os.Stat(boxTool); err == nil && config.SUBin != "" && os.Getenv("CI") == "" {
-		cmdStr := fmt.Sprintf("%s -c '%s geox'", config.SUBin, boxTool)
-		out, err := exec.Command(config.SUBin, "-c", cmdStr).CombinedOutput()
-		if err == nil {
-			logger.Get().Infof("proxy", "GeoX assets updated via box.tool")
-			return string(out), nil
+	settings, _ := LoadBoxSettings()
+	spec, ok := LookupCoreSpec(settings.BinName, settings.XClashOption)
+	if !ok {
+		return "", fmt.Errorf("unknown core %q", settings.BinName)
+	}
+	baseDir := filepath.Join(GetBoxBasePath(), filepath.Dir(filepath.FromSlash(spec.DefaultConfigRelPath)))
+	if err := os.MkdirAll(baseDir, 0755); err != nil {
+		return "", err
+	}
+	type asset struct{ name, url string }
+	var assets []asset
+	switch spec.ID {
+	case CoreMihomo, CoreClash:
+		assets = []asset{{"GeoIP.dat", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geoip-lite.dat"}, {"GeoSite.dat", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geosite.dat"}}
+	case CoreSingBox:
+		assets = []asset{{"geoip.db", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geoip-lite.db"}, {"geosite.db", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geosite.db"}}
+	default:
+		assets = []asset{{"geoip.dat", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geoip-lite.dat"}, {"geosite.dat", "https://github.com/MetaCubeX/meta-rules-dat/raw/release/geosite.dat"}}
+	}
+	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		host := strings.ToLower(req.URL.Hostname())
+		if req.URL.Scheme != "https" || (host != "github.com" && host != "raw.githubusercontent.com") {
+			return fmt.Errorf("redirect to untrusted Geo host %q refused", host)
+		}
+		return nil
+	}}
+	for _, a := range assets {
+		req, _ := http.NewRequest(http.MethodGet, a.url, nil)
+		req.Header.Set("User-Agent", "BFR-WebUI-Go")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("download %s: %w", a.name, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return "", fmt.Errorf("download %s returned HTTP %d", a.name, resp.StatusCode)
+		}
+		if resp.ContentLength > 128<<20 {
+			resp.Body.Close()
+			return "", fmt.Errorf("Geo asset %s exceeds 128 MiB", a.name)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, (128<<20)+1))
+		resp.Body.Close()
+		if err != nil {
+			return "", err
+		}
+		if len(body) < 1024 || len(body) > 128<<20 {
+			return "", fmt.Errorf("Geo asset %s has invalid size (%d bytes)", a.name, len(body))
+		}
+		if err := atomicReplaceWithBackup(filepath.Join(baseDir, a.name), body, 0644); err != nil {
+			return "", err
 		}
 	}
+	return fmt.Sprintf("Updated Geo data for %s (%d files).", spec.Label, len(assets)), nil
+}
 
-	// 2. Direct download of GeoIP/GeoSite via curl / wget
-	downloadDir := GetBoxBasePath() + "/clash"
-	_ = os.MkdirAll(downloadDir, 0755)
-
-	cmdStr := fmt.Sprintf(
-		"curl -sL --connect-timeout 20 -o %s/Country.mmdb https://github.com/Dreamacro/maxmind-geoip/releases/latest/download/Country.mmdb 2>/dev/null || wget -q -O %s/Country.mmdb https://github.com/Dreamacro/maxmind-geoip/releases/latest/download/Country.mmdb",
-		downloadDir, downloadDir,
-	)
-	out, err := exec.Command(config.SUBin, "-c", cmdStr).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("geox download notice: %v, out: %s", err, string(out))
+func UpdateConfiguredGeoAndSubscription() []error {
+	settings, _ := LoadBoxSettings()
+	if !settings.RunCrontab {
+		return nil
 	}
+	var errs []error
+	if settings.UpdateGeo {
+		if _, err := UpdateGeoXNow(); err != nil {
+			errs = append(errs, fmt.Errorf("Geo update: %w", err))
+		}
+	}
+	if settings.UpdateSubscription {
+		if _, err := UpdateSubscriptionNow(""); err != nil {
+			errs = append(errs, fmt.Errorf("subscription update: %w", err))
+		}
+	}
+	return errs
+}
 
-	logger.Get().Infof("proxy", "GeoX database updated successfully")
-	return "GeoX database (Country.mmdb) updated successfully.", nil
+func atomicReplaceWithBackup(path string, content []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".bfr-update-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(content); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		if err := copyFileContents(path, path+".bak", mode); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmpPath, path)
 }

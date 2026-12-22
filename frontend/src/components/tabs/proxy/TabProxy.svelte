@@ -12,6 +12,7 @@
   import Button from '../../ui/Button.svelte'
   import Badge from '../../ui/Badge.svelte'
   import ProxyHero from './ProxyHero.svelte'
+  import ProxyCoreManager, { type CoreCatalogItem } from './ProxyCoreManager.svelte'
   import ProxyNodes from './ProxyNodes.svelte'
   import ProxyRouting from './ProxyRouting.svelte'
   import ProxyApps from './ProxyApps.svelte'
@@ -29,17 +30,20 @@
 
   interface BoxSettings {
     bin_name: string
+    xclash_option?: string
     network_mode: string
     ipv6: boolean
   }
 
   interface StatusResponse {
     cores: CoreInfo[]
+    catalog?: CoreCatalogItem[]
     mode: string
     watchdog: boolean
     box_settings?: BoxSettings
     version?: string
     config_path?: string
+    target_abi?: string
   }
 
   let isRunning = $state(false)
@@ -50,6 +54,8 @@
   let currentMode = $state('Rule')
   let watchdog = $state(false)
   let isLoading = $state(false)
+  let catalog = $state<CoreCatalogItem[]>([])
+  let targetAbi = $state('arm64')
 
   onMount(async () => {
     await fetchStatus()
@@ -63,9 +69,17 @@
         currentMode = res.mode || 'Rule'
         watchdog = !!res.watchdog
         coreVersion = res.version || ''
+        if (res.catalog) {
+          catalog = res.catalog
+        }
+        if (res.target_abi) {
+          targetAbi = res.target_abi
+        }
 
         if (res.box_settings?.bin_name) {
-          activeCore = res.box_settings.bin_name
+          activeCore = res.box_settings.bin_name === 'clash' && res.box_settings.xclash_option !== 'premium'
+            ? 'mihomo'
+            : res.box_settings.bin_name
         }
 
         const runningCore = res.cores?.find((c) => c.running)
@@ -200,7 +214,17 @@
     onToggleWatchdog={handleToggleWatchdog}
   />
 
-  <!-- 2. Nodes, Groups & Latency -->
+  <!-- 2. On-Demand Box Core Manager & Capability Matrix -->
+  <ProxyCoreManager
+    {catalog}
+    {activeCore}
+    {targetAbi}
+    {isLoading}
+    onRefresh={fetchStatus}
+    onSwitchCore={handleSwitchCore}
+  />
+
+  <!-- 3. Nodes, Groups & Latency -->
   <ProxyNodes
     {currentMode}
     onModeChange={handleModeChange}

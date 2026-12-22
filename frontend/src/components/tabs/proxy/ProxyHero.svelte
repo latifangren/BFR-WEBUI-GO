@@ -44,6 +44,9 @@
   const availableCores = $derived([
     { id: 'mihomo', label: 'Mihomo', desc: 'Clash.Meta', repo: 'https://github.com/MetaCubeX/mihomo' },
     { id: 'sing-box', label: 'Sing-box', desc: $LL.proxy.hero.coreNextGen(), repo: 'https://github.com/SagerNet/sing-box' },
+    { id: 'xray', label: 'Xray', desc: 'TPROXY Core', repo: 'https://github.com/XTLS/Xray-core' },
+    { id: 'v2fly', label: 'v2fly', desc: 'v2ray-core', repo: 'https://github.com/v2fly/v2ray-core' },
+    { id: 'hysteria', label: 'Hysteria', desc: 'QUIC Proxy', repo: 'https://github.com/apernet/hysteria' },
     { id: 'clash', label: 'Clash', desc: $LL.proxy.hero.coreLegacy(), repo: 'https://github.com/Dreamacro/clash' },
   ])
 </script>
@@ -98,13 +101,13 @@
           </a>
         </div>
       </div>
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {#each availableCores as c}
           <button
             type="button"
             onclick={() => onSwitchCore(c.id)}
             disabled={isLoading}
-            class="neo-button p-2 text-center rounded border-2 transition-all cursor-pointer {activeCore.toLowerCase().includes(c.id) ? 'border-accent bg-accent/15 text-accent font-bold shadow-neobrutal-sm' : 'border-border bg-card-sub text-muted hover:text-foreground'}"
+            class="neo-button p-2 text-center rounded border-2 transition-all cursor-pointer {activeCore.toLowerCase() === c.id ? 'border-accent bg-accent/15 text-accent font-bold shadow-neobrutal-sm' : 'border-border bg-card-sub text-muted hover:text-foreground'}"
           >
             <div class="font-bold text-xs">{c.label}</div>
             <div class="text-[10px] opacity-75">{c.desc}</div>
@@ -139,6 +142,16 @@
     <!-- Service Action Buttons -->
     <div class="pt-2 border-t border-border flex items-center justify-end gap-2 flex-wrap">
       {#if isRunning}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={isLoading}
+          onclick={() => onAction('renew_firewall')}
+        >
+          <Shield class="w-3.5 h-3.5 mr-1" />
+          <span>Renew Rules</span>
+        </Button>
+
         <Button
           variant="danger"
           size="sm"

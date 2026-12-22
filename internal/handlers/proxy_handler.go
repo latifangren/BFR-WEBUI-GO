@@ -25,19 +25,165 @@ type configRequest struct {
 
 func HandleProxyStatus(w http.ResponseWriter, r *http.Request) {
 	cores := proxy.DetectCores()
+	catalog := proxy.BuildCoreCatalog()
 	mode := proxy.GetMode()
 	wd := proxy.GetWatchdog()
 	boxSettings, _ := proxy.LoadBoxSettings()
 	version, _ := proxy.GetClashVersion()
+	if version == "" {
+		activeID := proxy.NormalizeCoreID(boxSettings.BinName, boxSettings.XClashOption)
+		for _, item := range catalog {
+			if item.ID == activeID && item.InstalledVersion != "" {
+				version = item.InstalledVersion
+				break
+			}
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"cores":        cores,
-		"mode":         mode,
-		"watchdog":     wd,
-		"box_settings": boxSettings,
-		"version":      version,
-		"config_path":  proxy.DetectConfigPath(),
+		"cores":         cores,
+		"catalog":       catalog,
+		"runtime_state": proxy.LoadRuntimeState(),
+		"mode":          mode,
+		"watchdog":      wd,
+		"box_settings":  boxSettings,
+		"version":       version,
+		"config_path":   proxy.DetectConfigPath(),
+		"target_abi":    proxy.DetectTargetABI(),
+	})
+}
+
+func HandleProxyNetworkState(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		settings, _ := proxy.LoadBoxSettings()
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"network_state": proxy.GetNetworkControlState(settings), "settings": settings})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var settings proxy.BoxSettings
+	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Invalid network policy settings"})
+		return
+	}
+	if err := proxy.SaveBoxSettings(settings); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "network_state": proxy.GetNetworkControlState(settings)})
+}
+
+func HandleProxyCores(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if r.Method == http.MethodGet {
+		settings, _ := proxy.LoadBoxSettings()
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"catalog":      proxy.BuildCoreCatalog(),
+			"jobs":         proxy.GetCoreJobs(),
+			"box_settings": settings,
+			"target_abi":   proxy.DetectTargetABI(),
+		})
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Action  string `json:"action"`  // "install", "remove", "rollback"
+		Core    string `json:"core"`    // "mihomo", "sing-box", "xray", "v2fly", "hysteria"
+		Version string `json:"version"` // optional version or "latest"
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Core == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Invalid core management payload"})
+		return
+	}
+
+	switch req.Action {
+	case "install", "update", "":
+		job, err := proxy.StartCoreInstallJob(req.Core, req.Version)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"error":   err.Error(),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"job":     job,
+		})
+
+	case "remove", "uninstall":
+		if err := proxy.UninstallCore(req.Core); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"error":   err.Error(),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"catalog": proxy.BuildCoreCatalog(),
+		})
+
+	case "rollback":
+		if err := proxy.RestoreCoreBackup(req.Core); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"error":   err.Error(),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"catalog": proxy.BuildCoreCatalog(),
+		})
+
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   "unknown action; must be install, remove, or rollback",
+		})
+	}
+}
+
+func HandleProxyCoreJobs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if id := r.URL.Query().Get("id"); id != "" {
+		job, ok := proxy.GetCoreJob(id)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "job not found"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"job":     job,
+			"catalog": proxy.BuildCoreCatalog(),
+		})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"jobs":    proxy.GetCoreJobs(),
+		"catalog": proxy.BuildCoreCatalog(),
 	})
 }
 
@@ -54,18 +200,37 @@ func HandleProxyControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. Switch active core binary (Mihomo vs Sing-box)
+	// 1. Switch active core binary across all Box engines
 	if req.Action == "switch_core" && req.Core != "" {
+		spec, ok := proxy.LookupCoreSpec(req.Core, "")
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Unknown core " + req.Core})
+			return
+		}
 		settings, _ := proxy.LoadBoxSettings()
-		settings.BinName = req.Core
+		settings.BinName = string(spec.ID)
+		if spec.XClashOption != "" {
+			settings.XClashOption = spec.XClashOption
+		}
+		if _, _, err := proxy.ValidateCoreNetworkMode(settings.BinName, settings.XClashOption, settings.NetworkMode); err != nil {
+			// Auto-adjust to TPROXY when switching to a core that requires TPROXY (e.g. Xray, v2fly)
+			settings.NetworkMode = string(proxy.ModeTProxy)
+		}
 		if err := proxy.SaveBoxSettings(settings); err != nil {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
 			return
 		}
 		_ = proxy.ControlService("restart")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Core switched to " + req.Core})
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success":      true,
+			"message":      "Core switched to " + spec.Label,
+			"box_settings": settings,
+		})
 		return
 	}
 
