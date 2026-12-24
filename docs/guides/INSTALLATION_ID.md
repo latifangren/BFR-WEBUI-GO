@@ -47,8 +47,8 @@ Jika Anda ingin memasang atau menguji binary secara manual tanpa membuat paket m
    cat << 'EOF' > /data/adb/modules/bfr_webui_go/module.prop
    id=bfr_webui_go
    name=BFR WEBUI GO
-   version=v1.2.9
-   versionCode=129
+   version=v1.3.0
+   versionCode=130
    author=latifangren
    description=High-performance Android System WebUI & Control Panel built in Go & Svelte 5.
    EOF
