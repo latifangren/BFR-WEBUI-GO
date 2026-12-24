@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-24
+### Added
+- **Android App Manager**: New Apps tab in the System category with Aplikasi (Apps) and Proses (Processes) sub-tabs. Lists installed apps with per-app detail and storage breakdown, maps running processes from `/proc` to their packages, and probes device capability first (for example `pm clear --cache-only` support is detected, never assumed). Per-app actions: single-APK install as an async job (512 MB limit, split `.apks`/`.xapk` bundles rejected), uninstall, disable/enable, force-stop, launch, clear-cache, clear-data behind a typed package-name confirmation, and APK backup. Protected packages (Settings, SystemUI, Magisk, launchers) cannot be uninstalled, disabled, or reset, and system apps are disable-only. Fully internationalized (English + Bahasa Indonesia).
+- **Box for Magisk Management in Go**: Native Go reimplementation of Box for Magisk core management in the Proxy tab. Core catalog covers Mihomo (Clash.Meta), sing-box, Xray-core, v2fly, Hysteria 2, and legacy Clash, with per-core install/uninstall as tracked jobs, backup restore, latest-version lookup, config preparation and validation, and native service start/stop. Transparent-proxy firewall and network policy (redirect, tproxy, mixed, enhance, and TUN modes) are generated and applied from Go, with a new Proxy Core Manager UI and reworked routing controls.
+
+### Changed & Refactored
+- **Lower Background Overhead**: Sysinfo polling is split so frequent lightweight metrics no longer drag slower service, disk, and network scans along; file-manager scans are bounded and rendering is optimized for large directories.
+- **Internal Restructure**: NAS, charger, and QRTR concerns are split into their own modules/components, and full/no-modem flavor builds and runtime maintenance are hardened.
+
+### Fixed
+- **Android DNS Resolution**: Android binaries are now built with CGO against the Android NDK so Go uses the platform DNS resolver instead of failing on-device lookups.
+- **Core Release Lookup Resilience**: Latest-release lookup falls back to GitHub's latest-release redirect when the REST API is rate limited, follows repository rename redirects, and accepts slash-delimited `app/v*` release tags (Hysteria).
+- **App Install/Uninstall Hardening**: Additional guards around APK install and uninstall paths in the new App Manager.
+- **Release CI**: The release workflow no longer asks `setup-android` to install Google's removed legacy `tools` SDK package, which failed the build before compilation started.
+
 ## [1.2.9] - 2026-11-29
 ### Added
 - **Custom Accent Picker for All Themes**: Pick any accent color per taste while the theme keeps its own background, cards, and borders. Native color input, six preset swatches (Pink, Yellow, Cyan, Lime, Purple, Orange), live hex display, and a Reset button back to the theme default. Persists in localStorage and survives theme switches; accent text color is derived automatically from luminance (black on bright accents, white on dark ones).
