@@ -32,6 +32,8 @@ jobs:
 
       - name: Setup Android NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android NDK toolchain
         run: sdkmanager "ndk;27.0.12077973"
