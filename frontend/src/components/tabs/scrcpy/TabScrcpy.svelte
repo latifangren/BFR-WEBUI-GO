@@ -86,6 +86,10 @@
       : '9 / 19.5'
   )
 
+  // Landscape streams need a wide stage; the portrait max-width would
+  // shrink them to a short strip.
+  let isLandscape = $derived(detectedWidth > detectedHeight)
+
   // Resolution options
   const resolutionOptions = $derived([
     { label: 'Native 1:1', value: 0, desc: $LL.scrcpy.stream.nativeDesc() },
@@ -556,6 +560,10 @@
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (!isMirroring || !isKeyboardActive) return
 
+    // Let the PC IME compose (e.g. Vietnamese Telex); the composed
+    // character arrives as its own keydown once composition commits.
+    if (e.isComposing || e.key === 'Process') return
+
     // Never capture when typing inside form fields
     const target = e.target as HTMLElement | null
     if (
@@ -782,7 +790,7 @@
     <div class="{showSettings ? 'lg:col-span-7 xl:col-span-8' : 'w-full'} flex flex-col items-center">
       <div
         bind:this={phoneStageEl}
-        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full max-w-sm sm:max-w-md transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
+        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-3xl' : 'max-w-sm sm:max-w-md'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
       >
         <!-- Phone Speaker & Camera Notch Top Accent -->
         <div class="w-full flex items-center justify-between font-mono text-[10px] text-muted pb-1.5 sm:pb-2 mb-1.5 sm:mb-2 border-b border-border">
