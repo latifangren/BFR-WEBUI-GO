@@ -1,7 +1,6 @@
 package scrcpy
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -91,6 +90,29 @@ func findTextInjectDex() string {
 	return ""
 }
 
+// textInjectCommands builds the setup, copy, and run commands for the
+// text_inject.dex helper, mirroring execBandManager's staging pattern.
+//
+// The helper must run as UID 2000 (shell), not as root: it claims the
+// com.android.shell package to ClipboardService, and Android rejects that
+// claim from UID 0 with "Calling uid 0 does not own package
+// com.android.shell", which killed the clipboard-paste fallback that
+// unmapped characters (e.g. Vietnamese diacritics) depend on. The shell UID
+// owns that package and holds the input-injection permission. The staging
+// directory is separate from band_manager's radiotmp so the two helpers
+// never fight over ownership.
+func textInjectCommands(srcDex, encoded string) (setupCmd, copyCmd, runCmd string) {
+	tmpDir := "/data/local/tmp/textinjecttmp"
+	targetDex := filepath.Join(tmpDir, "text_inject.dex")
+	setupCmd = fmt.Sprintf("mkdir -p %q/dalvik-cache/arm64 && chown -R 2000:2000 %q && chmod -R 777 %q", tmpDir, tmpDir, tmpDir)
+	copyCmd = fmt.Sprintf("cp -f %q %q && chown 2000:2000 %q && chmod 444 %q", srcDex, targetDex, targetDex, targetDex)
+	runCmd = fmt.Sprintf(
+		"su 2000 -c 'ANDROID_DATA=%s CLASSPATH=%s app_process / org.bfr.textinject.TextInject %s'",
+		tmpDir, targetDex, encoded,
+	)
+	return setupCmd, copyCmd, runCmd
+}
+
 func injectUnicodeText(text string) error {
 	dex := findTextInjectDex()
 	if dex == "" {
@@ -98,10 +120,14 @@ func injectUnicodeText(text string) error {
 	}
 	// Base64 keeps the payload shell-safe regardless of its content.
 	encoded := base64.StdEncoding.EncodeToString([]byte(text))
-	cmd := fmt.Sprintf("CLASSPATH=%s app_process / org.bfr.textinject.TextInject %s", dex, encoded)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, config.SUBin, "-c", cmd).CombinedOutput()
+	setupCmd, copyCmd, runCmd := textInjectCommands(dex, encoded)
+	if out, err := config.ExecSuTimeout(2*time.Second, setupCmd); err != nil {
+		return fmt.Errorf("prepare text_inject staging dir: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if out, err := config.ExecSuTimeout(2*time.Second, copyCmd); err != nil {
+		return fmt.Errorf("stage text_inject.dex: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	out, err := config.ExecSuTimeout(5*time.Second, runCmd)
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

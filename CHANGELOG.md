@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.1] - Unreleased
 ### Fixed
-- **Scrcpy Unicode Keyboard Input**: PC keyboard capture now types non-ASCII text correctly. Android's shell `input text` command is ASCII-only and silently dropped composed characters, so IME input such as Vietnamese Telex looked like it deleted text (the IME's Backspace landed, the composed character did not). Non-ASCII text now goes through a small `text_inject.dex` helper (KeyCharacterMap events with clipboard-paste fallback, previous clipboard restored), ASCII keeps the fast path, and apostrophes/`&`/other punctuation are no longer stripped from typed text. Keyboard capture also ignores in-progress IME composition events.
+- **Scrcpy Unicode Keyboard Input**: PC keyboard capture now types non-ASCII text correctly. Android's shell `input text` command is ASCII-only and silently dropped composed characters, so IME input such as Vietnamese Telex looked like it deleted text (the IME's Backspace landed, the composed character did not). Non-ASCII text now goes through a small `text_inject.dex` helper run as the shell UID (KeyCharacterMap events with clipboard-paste fallback, previous clipboard restored; running it as root made Android reject its `com.android.shell` clipboard claim, which would have broken paste for unmapped diacritics), ASCII keeps the fast path, and apostrophes/`&`/other punctuation are no longer stripped from typed text. Keyboard capture also ignores in-progress IME composition events.
 - **Scrcpy Landscape Stage**: When the mirrored screen rotates to landscape, the stage widens (up to `max-w-3xl`) instead of staying at the portrait width and shrinking the stream to a short, unusable strip.
 
 ## [1.3.0] - 2026-12-24
