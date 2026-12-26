@@ -76,10 +76,23 @@
   // --- DOM & Engine References ---
   let canvasEl: HTMLCanvasElement | null = $state(null)
   let phoneStageEl: HTMLDivElement | null = $state(null)
+  // Hidden textarea that owns PC keyboard capture while it is active. IME
+  // composition (e.g. Vietnamese Telex) needs a real text surface: composed
+  // characters arrive via compositionend/input here, not as plain keydowns
+  // on window.
+  let captureEl: HTMLTextAreaElement | null = $state(null)
   let wsClient: WebSocketClient | null = null
   let videoDecoder: any = null
   let cachedSpsPps: Uint8Array | null = null
   let isDecoderConfigured = false
+  let configuredCodec = ''
+  // Acceleration fallback tiers, probed with VideoDecoder.isConfigSupported.
+  // Some GPUs (e.g. NVIDIA on dual-graphics laptops) black-screen with
+  // prefer-hardware, so a decoder error steps down one tier and retries.
+  const accelTiers = ['prefer-hardware', 'no-preference', 'prefer-software'] as const
+  let accelTier = 0
+  let decoderGeneration = 0
+  let awaitingKeyframe = false
 
   let frameCounter = 0
   let fpsInterval: ReturnType<typeof setInterval> | null = null
@@ -173,13 +186,48 @@
   }
 
   // --- WebCodecs Engine Initialization & Configuration ---
-  function initOrConfigureDecoder(codec: string) {
+  // Configures (or reconfigures) the decoder for the given codec string.
+  // Called when SPS/PPS arrives so the codec is the real one, and again
+  // whenever it changes (rotation, resolution switch). Acceleration is
+  // probed tier by tier instead of assuming prefer-hardware works.
+  async function initOrConfigureDecoder(codec: string) {
     if (typeof window === 'undefined' || !('VideoDecoder' in window)) {
       console.warn('[Scrcpy] Browser does not support WebCodecs VideoDecoder. Using fallback.')
       return false
     }
+    const targetCodec = codec || 'avc1.640033'
+    if (isDecoderConfigured && configuredCodec === targetCodec && videoDecoder?.state === 'configured') {
+      return true
+    }
+    const generation = ++decoderGeneration
 
     try {
+      // Probe from the current tier downward for a supported configuration.
+      let chosen: (typeof accelTiers)[number] | null = null
+      for (let tier = accelTier; tier < accelTiers.length; tier++) {
+        try {
+          // @ts-ignore - VideoDecoder global
+          const support = await VideoDecoder.isConfigSupported({
+            codec: targetCodec,
+            optimizeForLatency: true,
+            hardwareAcceleration: accelTiers[tier],
+          })
+          if (generation !== decoderGeneration) return false
+          if (support?.supported) {
+            chosen = accelTiers[tier]
+            accelTier = tier
+            break
+          }
+        } catch {
+          // Probe failure counts as unsupported; try the next tier.
+        }
+      }
+      if (!chosen) {
+        // Nothing probed as supported; last resort is a plain software try.
+        chosen = 'prefer-software'
+        accelTier = accelTiers.length - 1
+      }
+
       if (!videoDecoder || videoDecoder.state === 'closed') {
         // @ts-ignore - VideoDecoder global
         videoDecoder = new VideoDecoder({
@@ -188,22 +236,48 @@
           },
           error: (err: any) => {
             console.error('[WebCodecs] Decoder error:', err)
+            handleDecoderFailure()
           },
         })
+      } else if (videoDecoder.state === 'configured') {
+        videoDecoder.reset()
       }
 
-      if (videoDecoder.state === 'unconfigured' || !isDecoderConfigured) {
-        videoDecoder.configure({
-          codec: codec || 'avc1.640033',
-          optimizeForLatency: true,
-          hardwareAcceleration: 'prefer-hardware',
-        })
-        isDecoderConfigured = true
-      }
+      videoDecoder.configure({
+        codec: targetCodec,
+        optimizeForLatency: true,
+        hardwareAcceleration: chosen,
+      })
+      isDecoderConfigured = true
+      configuredCodec = targetCodec
+      // A fresh decoder can only start from an IDR keyframe.
+      awaitingKeyframe = true
+      console.info(`[WebCodecs] Decoder configured: ${targetCodec} (${chosen})`)
       return true
     } catch (err) {
       console.warn('[WebCodecs] Configuration error:', err)
+      handleDecoderFailure()
       return false
+    }
+  }
+
+  // Step down one acceleration tier and reconfigure after a decoder error,
+  // instead of leaving a permanently black screen.
+  function handleDecoderFailure() {
+    isDecoderConfigured = false
+    configuredCodec = ''
+    if (videoDecoder && videoDecoder.state !== 'closed') {
+      try {
+        videoDecoder.close()
+      } catch {}
+      videoDecoder = null
+    }
+    if (accelTier < accelTiers.length - 1) {
+      accelTier++
+      console.warn(`[WebCodecs] Retrying decoder with ${accelTiers[accelTier]}`)
+      void initOrConfigureDecoder(codecName)
+    } else {
+      console.error('[WebCodecs] All decoder acceleration tiers failed.')
     }
   }
 
@@ -273,7 +347,8 @@
           isConnecting = false
           isMirroring = true
           streamEngine = 'webcodecs'
-          initOrConfigureDecoder(codecName)
+          // Decoder is configured when the SPS/PPS config packet arrives,
+          // so it gets the real codec instead of a guessed default.
 
           // Start 1-second FPS ticker
           if (fpsInterval) clearInterval(fpsInterval)
@@ -370,7 +445,13 @@
 
       if (flag === 1 || flag === 0) {
         if (!videoDecoder || videoDecoder.state !== 'configured') {
-          initOrConfigureDecoder(codecName)
+          void initOrConfigureDecoder(codecName)
+        }
+        if (awaitingKeyframe && flag !== 1) {
+          return
+        }
+        if (flag === 1) {
+          awaitingKeyframe = false
         }
 
         // Assemble NAL chunk. Prepend SPS/PPS if this is an IDR keyframe
@@ -449,6 +530,10 @@
     }
 
     isDecoderConfigured = false
+    configuredCodec = ''
+    accelTier = 0
+    decoderGeneration++
+    awaitingKeyframe = false
     cachedSpsPps = null
     isMirroring = false
     isConnecting = false
@@ -534,6 +619,9 @@
     } catch {}
     const { x, y } = getCanvasCoordinates(e)
     sendEvent({ action: 'down', x, y, pointerId: e.pointerId })
+    // Canvas clicks steal focus from the capture textarea; take it back so
+    // IME composition keeps working after tapping the screen.
+    focusCapture()
   }
 
   function handlePointerMove(e: PointerEvent) {
@@ -574,13 +662,15 @@
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (!isMirroring || !isKeyboardActive) return
 
-    // Let the PC IME compose (e.g. Vietnamese Telex); the composed
-    // character arrives as its own keydown once composition commits.
+    // Let the PC IME compose (e.g. Vietnamese Telex) inside the capture
+    // textarea; committed text arrives via compositionend/input.
     if (e.isComposing || e.key === 'Process') return
 
-    // Never capture when typing inside form fields
     const target = e.target as HTMLElement | null
+    const inCapture = !!captureEl && target === captureEl
+    // Never capture when typing inside other form fields
     if (
+      !inCapture &&
       target &&
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
@@ -614,10 +704,39 @@
       return
     }
 
-    // Printable characters
-    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Printable characters. Inside the capture textarea they are delivered
+    // by input/compositionend instead, so only handle them here when focus
+    // is elsewhere (capture surface lost focus).
+    if (!inCapture && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
       sendEvent({ action: 'text', text: e.key })
+    }
+  }
+
+  // Committed text from the capture textarea: plain typing and IME
+  // composition results (Vietnamese diacritics included) both land here.
+  function handleCaptureInput(e: Event) {
+    const el = e.target as HTMLTextAreaElement
+    if ((e as InputEvent).isComposing) return
+    const text = el.value
+    el.value = ''
+    if (text) {
+      sendEvent({ action: 'text', text })
+    }
+  }
+
+  function handleCaptureCompositionEnd(e: CompositionEvent) {
+    const el = e.target as HTMLTextAreaElement
+    const text = e.data || el.value
+    el.value = ''
+    if (text) {
+      sendEvent({ action: 'text', text })
+    }
+  }
+
+  function focusCapture() {
+    if (isKeyboardActive && captureEl) {
+      captureEl.focus({ preventScroll: true })
     }
   }
 
@@ -828,6 +947,19 @@
           </div>
         </div>
 
+        <!-- Hidden IME capture surface for PC keyboard capture -->
+        <textarea
+          bind:this={captureEl}
+          oninput={handleCaptureInput}
+          oncompositionend={handleCaptureCompositionEnd}
+          class="absolute opacity-0 pointer-events-none w-px h-px -z-10"
+          aria-hidden="true"
+          tabindex="-1"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        ></textarea>
+
         <!-- Phone Screen Surface Area -->
         <div
           class="relative w-full bg-black rounded-xl overflow-hidden border-2 border-border flex items-center justify-center select-none shadow-inner"
@@ -997,7 +1129,10 @@
               onclick={() => {
                 isKeyboardActive = !isKeyboardActive
                 if (isKeyboardActive) {
+                  focusCapture()
                   toastStore.info($LL.scrcpy.toasts.keyboardOn(), $LL.scrcpy.toasts.keyboardOnTitle())
+                } else {
+                  captureEl?.blur()
                 }
               }}
               title={isKeyboardActive ? $LL.scrcpy.nav.keyboardOffTitle() : $LL.scrcpy.nav.keyboardOnTitle()}
