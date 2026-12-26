@@ -43,10 +43,16 @@
   let fps = $state(0)
   let totalFrames = $state(0)
   let streamEngine = $state<'webcodecs' | 'mjpeg' | 'idle'>('idle')
+  // Frame (stream) dimensions: drive the stage aspect ratio only. The stream
+  // is capped by the resolution limit, so these are NOT touch coordinates.
   let detectedWidth = $state(1080)
   let detectedHeight = $state(2400)
   let streamWidth = $state(1080)
   let streamHeight = $state(2400)
+  // Physical display dimensions from stream metadata: touch injection works
+  // in this coordinate space.
+  let deviceWidth = $state(1080)
+  let deviceHeight = $state(2400)
   let codecName = $state('avc1.640033')
   let hardwareEncoderName = $state('Qualcomm c2.qti.avc (Hardware GPU/VPU)')
 
@@ -303,8 +309,8 @@
       try {
         const meta = JSON.parse(data)
         if (meta.type === 'metadata') {
-          if (meta.width) detectedWidth = meta.width
-          if (meta.height) detectedHeight = meta.height
+          if (meta.width) deviceWidth = meta.width
+          if (meta.height) deviceHeight = meta.height
           if (meta.videoWidth) streamWidth = meta.videoWidth
           if (meta.videoHeight) streamHeight = meta.videoHeight
           if (meta.engine === 'mjpeg') {
@@ -479,13 +485,21 @@
     const rect = canvasEl.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 }
 
-    // Physical screen dimensions of the target device
-    const devW = detectedWidth || 1080
-    const devH = detectedHeight || 2400
+    // Touch coordinates live in physical display space, not stream space:
+    // the stream is capped by the resolution limit (e.g. a 2400x1080
+    // landscape display streams at 1280x576), so mapping clicks onto frame
+    // dimensions compresses touches toward the top-left. Orient the device
+    // dimensions to match the current frame.
+    const frameW = detectedWidth || 1080
+    const frameH = detectedHeight || 2400
+    const frameLandscape = frameW > frameH
+    const deviceLandscape = deviceWidth > deviceHeight
+    const devW = frameLandscape === deviceLandscape ? deviceWidth : deviceHeight
+    const devH = frameLandscape === deviceLandscape ? deviceHeight : deviceWidth
 
     // Compute exact rendered video area within canvas (handling any letterbox / aspect-ratio offsets)
     const containerAspect = rect.width / rect.height
-    const screenAspect = devW / devH
+    const screenAspect = frameW / frameH
 
     let renderW = rect.width
     let renderH = rect.height
