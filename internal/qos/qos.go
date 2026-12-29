@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"bfr-webui-go/internal/config"
 	"bfr-webui-go/internal/logger"
@@ -152,6 +154,7 @@ func (m *Manager) SaveConfig(cfg *QoSConfig) error {
 
 	return nil
 }
+
 // detectHotspotInterface returns a tether interface candidate. It deliberately
 // excludes the station/WAN interfaces (wlan0, rmnet) so QoS never shapes the
 // phone's own uplink instead of the clients' downlink.
@@ -174,6 +177,12 @@ func hasTCCmd() bool {
 	return err == nil && len(bytes.TrimSpace(out)) > 0
 }
 
+var validIfaceRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,15}$`)
+
+func isValidIface(iface string) bool {
+	return validIfaceRe.MatchString(iface)
+}
+
 func (m *Manager) ClearQoS() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -184,17 +193,19 @@ func (m *Manager) ClearQoS() error {
 	}
 
 	// 1. Clear TC qdiscs on iface
-	cmdTC := fmt.Sprintf(
-		"tc qdisc del dev %s root 2>/dev/null; "+
-			"tc qdisc del dev %s ingress 2>/dev/null",
-		iface, iface,
-	)
-	_, _ = config.ExecSuTimeout(5, cmdTC)
+	if iface != "" && isValidIface(iface) {
+		cmdTC := fmt.Sprintf(
+			"tc qdisc del dev %s root 2>/dev/null; "+
+				"tc qdisc del dev %s ingress 2>/dev/null",
+			iface, iface,
+		)
+		_, _ = config.ExecSuTimeout(5*time.Second, cmdTC)
+	}
 	// 2. Clear iptables BFR_QOS mangle chains
 	cmdIPTables := "iptables -t mangle -D FORWARD -j BFR_QOS 2>/dev/null; " +
 		"iptables -t mangle -F BFR_QOS 2>/dev/null; " +
 		"iptables -t mangle -X BFR_QOS 2>/dev/null"
-	_, _ = config.ExecSuTimeout(5, cmdIPTables)
+	_, _ = config.ExecSuTimeout(5*time.Second, cmdIPTables)
 
 	m.active = false
 	m.engineUsed = "none"
@@ -230,6 +241,9 @@ func (m *Manager) ApplyQoSOnInterface(cfg *QoSConfig, iface string) error {
 		// No tether interface is up: clear BFR-owned state and stay inactive.
 		_ = m.ClearQoS()
 		return fmt.Errorf("no active tether interface available for QoS")
+	}
+	if !isValidIface(iface) {
+		return fmt.Errorf("invalid network interface name: %q", iface)
 	}
 
 	m.mu.Lock()
@@ -272,13 +286,17 @@ func (m *Manager) ApplyQoSOnInterface(cfg *QoSConfig, iface string) error {
 }
 
 func (m *Manager) applyTCHTB(iface string, cfg *QoSConfig, rulesCount *int) error {
+	if !isValidIface(iface) {
+		return fmt.Errorf("invalid network interface name: %q", iface)
+	}
+
 	// Clean previous rules on hotspot interface
 	cmdClean := fmt.Sprintf(
 		"tc qdisc del dev %s root 2>/dev/null; "+
 			"tc qdisc del dev %s ingress 2>/dev/null",
 		iface, iface,
 	)
-	_, _ = config.ExecSuTimeout(5, cmdClean)
+	_, _ = config.ExecSuTimeout(5*time.Second, cmdClean)
 
 	var cmds []string
 
@@ -380,7 +398,7 @@ func (m *Manager) applyTCHTB(iface string, cfg *QoSConfig, rulesCount *int) erro
 	}
 
 	execCmdStr := strings.Join(cmds, " && ")
-	out, err := config.ExecSuTimeout(10, execCmdStr)
+	out, err := config.ExecSuTimeout(10*time.Second, execCmdStr)
 	if err != nil {
 		return fmt.Errorf("tc execution failed: %v, output: %s", err, string(out))
 	}
@@ -389,6 +407,10 @@ func (m *Manager) applyTCHTB(iface string, cfg *QoSConfig, rulesCount *int) erro
 }
 
 func (m *Manager) applyIPTablesMangle(iface string, cfg *QoSConfig, rulesCount *int) error {
+	if !isValidIface(iface) {
+		return fmt.Errorf("invalid network interface name: %q", iface)
+	}
+
 	cmds := []string{
 		"iptables -t mangle -D FORWARD -j BFR_QOS 2>/dev/null || true",
 		"iptables -t mangle -F BFR_QOS 2>/dev/null || true",
@@ -456,7 +478,7 @@ func (m *Manager) applyIPTablesMangle(iface string, cfg *QoSConfig, rulesCount *
 	}
 
 	execCmdStr := strings.Join(cmds, " && ")
-	out, err := config.ExecSuTimeout(10, execCmdStr)
+	out, err := config.ExecSuTimeout(10*time.Second, execCmdStr)
 	if err != nil {
 		return fmt.Errorf("iptables execution failed: %v, output: %s", err, string(out))
 	}
@@ -494,6 +516,10 @@ func (m *Manager) OnTetheringChanged(activeIface string) {
 			logger.Get().Infof("QoS", "No tether interface active, clearing QoS rules from %s", previousIface)
 		}
 		_ = m.ClearQoS()
+		return
+	}
+	if !isValidIface(activeIface) {
+		logger.Get().Warnf("QoS", "Ignoring invalid tethering interface name: %q", activeIface)
 		return
 	}
 

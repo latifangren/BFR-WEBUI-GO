@@ -51,6 +51,8 @@ type Manager struct {
 	logs         []string
 	cmd          *exec.Cmd
 	cmdCancel    context.CancelFunc
+	cmdDone      chan struct{}
+	gen          uint64
 	activeEngine string
 }
 
@@ -58,10 +60,36 @@ var (
 	globalManager *Manager
 	once          sync.Once
 
-	reURL       = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
-	reNgrokURL  = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.ngrok-free\.app`)
-	rePinggyURL = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.pinggy\.link|https://[a-zA-Z0-9-]+\.a\.pinggy\.online`)
+	reURL               = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
+	reNgrokURL          = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.ngrok-free\.app`)
+	rePinggyURL         = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.pinggy\.link|https://[a-zA-Z0-9-]+\.a\.pinggy\.online`)
+	reZeroTierNetworkID = regexp.MustCompile(`^[0-9a-fA-F]{16}$`)
+	reTailscaleAuthKey  = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 )
+
+func validateZeroTierNetworkID(id string) error {
+	if id == "" {
+		return fmt.Errorf("zerotier_network_id is required")
+	}
+	if !reZeroTierNetworkID.MatchString(id) {
+		return fmt.Errorf("invalid zerotier_network_id: must be 16 hexadecimal characters")
+	}
+	return nil
+}
+
+func validateTailscaleAuthKey(key string) error {
+	if key == "" {
+		return nil
+	}
+	if !reTailscaleAuthKey.MatchString(key) {
+		return fmt.Errorf("invalid tailscale_auth_key: contains disallowed characters")
+	}
+	return nil
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
 
 func getStoragePath() string {
 	return config.GetPersistentFilePath("tunnel.json")
@@ -96,15 +124,23 @@ func (m *Manager) log(msg string) {
 	}
 }
 
-func (m *Manager) monitorOutput(readers []io.Reader, urlPattern *regexp.Regexp, label string) {
+func (m *Manager) monitorOutput(gen uint64, readers []io.Reader, urlPattern *regexp.Regexp, label string) *sync.WaitGroup {
+	var wg sync.WaitGroup
 	for _, reader := range readers {
+		wg.Add(1)
 		go func(reader io.Reader) {
+			defer wg.Done()
 			scanner := bufio.NewScanner(reader)
 			for scanner.Scan() {
+				if urlPattern == nil {
+					continue
+				}
 				if match := urlPattern.FindString(scanner.Text()); match != "" {
 					m.mu.Lock()
-					m.publicURL = match
-					m.log(fmt.Sprintf("%s Public URL: %s", label, match))
+					if m.gen == gen {
+						m.publicURL = match
+						m.log(fmt.Sprintf("%s Public URL: %s", label, match))
+					}
 					m.mu.Unlock()
 				}
 			}
@@ -112,6 +148,67 @@ func (m *Manager) monitorOutput(readers []io.Reader, urlPattern *regexp.Regexp, 
 				logger.Get().Warnf("Tunnel", "%s output scan failed: %v", label, err)
 			}
 		}(reader)
+	}
+	return &wg
+}
+
+// launchProcess starts cmd with stdout/stderr pipes, registers it as the active
+// tunnel process under m.mu (caller must hold m.mu), drains output concurrently,
+// and spawns a reaper goroutine that exclusively owns cmd.Wait().
+func (m *Manager) launchProcess(cmd *exec.Cmd, cancel context.CancelFunc, urlPattern *regexp.Regexp, label string, startLog string) error {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed creating %s stdout pipe: %w", strings.ToLower(label), err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("failed creating %s stderr pipe: %w", strings.ToLower(label), err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed starting %s: %w", strings.ToLower(label), err)
+	}
+
+	m.gen++
+	gen := m.gen
+	done := make(chan struct{})
+
+	m.cmd = cmd
+	m.cmdCancel = cancel
+	m.cmdDone = done
+	m.active = true
+	m.log(startLog)
+
+	// Drain stdout and stderr concurrently before cmd.Wait() closes the pipes.
+	outputWG := m.monitorOutput(gen, []io.Reader{stdout, stderr}, urlPattern, label)
+	go m.reapProcess(gen, cmd, cancel, outputWG, done, label)
+	return nil
+}
+
+func (m *Manager) reapProcess(gen uint64, cmd *exec.Cmd, cancel context.CancelFunc, outputWG *sync.WaitGroup, done chan struct{}, label string) {
+	defer close(done)
+	outputWG.Wait()
+	err := cmd.Wait()
+	cancel()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.gen == gen && m.cmd == cmd {
+		m.cmd = nil
+		m.cmdCancel = nil
+		m.cmdDone = nil
+		m.active = false
+		m.publicURL = ""
+		m.ipAddress = ""
+		m.activeEngine = ""
+		if err != nil {
+			m.log(fmt.Sprintf("%s exited: %v", label, err))
+			logger.Get().Warnf("Tunnel", "%s exited: %v", label, err)
+		} else {
+			m.log(fmt.Sprintf("%s exited cleanly", label))
+			logger.Get().Infof("Tunnel", "%s exited cleanly", label)
+		}
 	}
 }
 
@@ -275,23 +372,37 @@ func DownloadBinary(engine string, reader io.Reader, fileName string) (string, e
 
 func (m *Manager) StopTunnel() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	cmd := m.cmd
+	cancel := m.cmdCancel
+	done := m.cmdDone
 
-	if m.cmdCancel != nil {
-		m.cmdCancel()
-		m.cmdCancel = nil
-	}
-
-	if m.cmd != nil && m.cmd.Process != nil {
-		_ = m.cmd.Process.Kill()
-		m.cmd = nil
-	}
-
+	m.gen++
+	m.cmd = nil
+	m.cmdCancel = nil
+	m.cmdDone = nil
 	m.active = false
 	m.publicURL = ""
 	m.ipAddress = ""
 	m.activeEngine = ""
 	m.log("Tunnel service stopped")
+	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			logger.Get().Warnf("Tunnel", "Timed out waiting for tunnel process reaper")
+		}
+	}
+
 	logger.Get().Infof("Tunnel", "Tunnel service stopped")
 	return nil
 }
@@ -319,6 +430,14 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cmdCancel = cancel
 	m.activeEngine = cfg.Engine
+	started := false
+	defer func() {
+		if !started {
+			cancel()
+			m.cmdCancel = nil
+			m.activeEngine = ""
+		}
+	}()
 
 	switch strings.ToLower(cfg.Engine) {
 	case "cloudflare":
@@ -330,69 +449,52 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 		}
 
 		cmd := exec.CommandContext(ctx, binPath, args...)
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating stdout pipe: %w", err)
+		if err := m.launchProcess(cmd, cancel, reURL, "Cloudflare", fmt.Sprintf("Started Cloudflare Tunnel (%s)", binPath)); err != nil {
+			return err
 		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating stderr pipe: %w", err)
-		}
-
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return fmt.Errorf("failed starting cloudflared: %w", err)
-		}
-
-		m.cmd = cmd
-		m.active = true
-		m.log(fmt.Sprintf("Started Cloudflare Tunnel (%s)", binPath))
-
-		// Drain stdout and stderr concurrently so neither pipe can block the process.
-		m.monitorOutput([]io.Reader{stdout, stderr}, reURL, "Cloudflare")
+		started = true
 
 	case "tailscale":
-		var args []string
-		if cfg.TailscaleAuthKey != "" {
-			args = []string{"up", "--authkey", cfg.TailscaleAuthKey}
-		} else {
-			args = []string{"up"}
+		if err := validateTailscaleAuthKey(cfg.TailscaleAuthKey); err != nil {
+			return err
 		}
 
-		out, err := config.ExecSuTimeout(15*time.Second, fmt.Sprintf("%s %s", binPath, strings.Join(args, " ")))
+		cmdStr := fmt.Sprintf("%s up", shellSingleQuote(binPath))
+		if cfg.TailscaleAuthKey != "" {
+			cmdStr = fmt.Sprintf("%s up --authkey %s", shellSingleQuote(binPath), shellSingleQuote(cfg.TailscaleAuthKey))
+		}
+
+		out, err := config.ExecSuTimeout(15*time.Second, cmdStr)
 		if err != nil {
-			cancel()
 			return fmt.Errorf("failed starting Tailscale: %v, output: %s", err, string(out))
 		}
 
 		m.active = true
+		started = true
 		m.log("Tailscale connected successfully")
 
 		// Query Tailscale IPv4 address
-		ipOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s ip -4", binPath))
+		ipOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s ip -4", shellSingleQuote(binPath)))
 		if err == nil {
 			m.ipAddress = strings.TrimSpace(string(ipOut))
 		}
 
 	case "zerotier":
-		if cfg.ZeroTierNetworkID == "" {
-			cancel()
-			return fmt.Errorf("zerotier_network_id is required")
+		if err := validateZeroTierNetworkID(cfg.ZeroTierNetworkID); err != nil {
+			return err
 		}
 
-		out, err := config.ExecSuTimeout(15*time.Second, fmt.Sprintf("%s join %s", binPath, cfg.ZeroTierNetworkID))
+		out, err := config.ExecSuTimeout(15*time.Second, fmt.Sprintf("%s join %s", shellSingleQuote(binPath), shellSingleQuote(cfg.ZeroTierNetworkID)))
 		if err != nil {
-			cancel()
 			return fmt.Errorf("failed joining ZeroTier network: %v, output: %s", err, string(out))
 		}
 
 		m.active = true
+		started = true
 		m.log(fmt.Sprintf("ZeroTier joined network %s", cfg.ZeroTierNetworkID))
 
 		// Query assigned ZeroTier IP
-		listOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s listnetworks", binPath))
+		listOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s listnetworks", shellSingleQuote(binPath)))
 		if err == nil {
 			fields := strings.Fields(string(listOut))
 			for _, f := range fields {
@@ -408,27 +510,10 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 			_ = exec.CommandContext(ctx, binPath, "config", "add-authtoken", cfg.NgrokAuthToken).Run()
 		}
 		cmd := exec.CommandContext(ctx, binPath, "http", "80", "--log=stdout")
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating ngrok stdout pipe: %w", err)
+		if err := m.launchProcess(cmd, cancel, reNgrokURL, "Ngrok", fmt.Sprintf("Started Ngrok Tunnel (%s)", binPath)); err != nil {
+			return err
 		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating ngrok stderr pipe: %w", err)
-		}
-
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return fmt.Errorf("failed starting ngrok: %w", err)
-		}
-
-		m.cmd = cmd
-		m.active = true
-		m.log(fmt.Sprintf("Started Ngrok Tunnel (%s)", binPath))
-
-		m.monitorOutput([]io.Reader{stdout, stderr}, reNgrokURL, "Ngrok")
+		started = true
 
 	case "pinggy":
 		userHost := "a.pinggy.io"
@@ -436,27 +521,10 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 			userHost = cfg.PinggyToken + "@a.pinggy.io"
 		}
 		cmd := exec.CommandContext(ctx, binPath, "-p", "443", "-R", "0:localhost:80", "-o", "StrictHostKeyChecking=no", "-o", "ServerAliveInterval=30", userHost)
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating pinggy stdout pipe: %w", err)
+		if err := m.launchProcess(cmd, cancel, rePinggyURL, "Pinggy", fmt.Sprintf("Started Pinggy SSH Tunnel (%s)", binPath)); err != nil {
+			return err
 		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			cancel()
-			return fmt.Errorf("failed creating pinggy stderr pipe: %w", err)
-		}
-
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return fmt.Errorf("failed starting Pinggy: %w", err)
-		}
-
-		m.cmd = cmd
-		m.active = true
-		m.log(fmt.Sprintf("Started Pinggy SSH Tunnel (%s)", binPath))
-
-		m.monitorOutput([]io.Reader{stdout, stderr}, rePinggyURL, "Pinggy")
+		started = true
 	}
 
 	logger.Get().Infof("Tunnel", "Tunnel started successfully using engine %s", cfg.Engine)

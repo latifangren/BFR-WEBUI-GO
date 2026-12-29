@@ -3,6 +3,7 @@ package kernel
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,5 +91,40 @@ func TestManagerLoadSave(t *testing.T) {
 	}
 	if mgr.cachedCfg.GlobalGovernor != "schedutil" {
 		t.Errorf("expected global governor 'schedutil', got '%s'", mgr.cachedCfg.GlobalGovernor)
+	}
+}
+
+func TestGovernorValidation(t *testing.T) {
+	valid := []string{"schedutil", "performance", "powersave", "ondemand", "sched_pixel", "blu-schedutil"}
+	for _, gov := range valid {
+		if !isValidIdentifier(gov) {
+			t.Errorf("expected governor %q to be valid", gov)
+		}
+	}
+
+	invalid := []string{
+		"schedutil; id",
+		"$(whoami)",
+		"a/b",
+		"sched util",
+		"`id`",
+		"schedutil\nid",
+		strings.Repeat("a", 32),
+	}
+	for _, gov := range invalid {
+		if isValidIdentifier(gov) {
+			t.Errorf("expected governor %q to be invalid", gov)
+		}
+		if err := ApplyClusterSettings(0, gov, 0, 0); err == nil || !strings.Contains(err.Error(), "invalid cpu governor") {
+			t.Errorf("ApplyClusterSettings(%q): expected invalid governor error, got %v", gov, err)
+		}
+		if err := ApplyGlobalGovernor(gov); err == nil || !strings.Contains(err.Error(), "invalid cpu governor") {
+			t.Errorf("ApplyGlobalGovernor(%q): expected invalid governor error, got %v", gov, err)
+		}
+	}
+
+	// Empty governor remains a no-op for ApplyGlobalGovernor.
+	if err := ApplyGlobalGovernor(""); err != nil {
+		t.Errorf("ApplyGlobalGovernor(\"\"): expected nil error, got %v", err)
 	}
 }

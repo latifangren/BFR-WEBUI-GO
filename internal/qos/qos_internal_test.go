@@ -3,6 +3,7 @@ package qos
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -100,4 +101,89 @@ func TestInternalSaveConfigAndCorrupted(t *testing.T) {
 	// Detect hotspot interface
 	iface := detectHotspotInterface()
 	t.Logf("detected hotspot interface: %s", iface)
+}
+
+func TestIsValidIface(t *testing.T) {
+	valid := []string{
+		"wlan0",
+		"wlan1",
+		"ap0",
+		"softap0",
+		"rndis0",
+		"usb0",
+		"eth0",
+		"rmnet_data0",
+		"br-lan",
+		"wlan0.1",
+		"abcdefghijklmno", // 15 chars (max IFNAMSIZ-1)
+	}
+	for _, iface := range valid {
+		if !isValidIface(iface) {
+			t.Errorf("expected iface %q to be valid", iface)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"abcdefghijklmnop", // 16 chars
+		"wlan0; id",
+		"wlan0$(whoami)",
+		"a/b",
+		"wlan 0",
+		"wlan0\nid",
+		"wlan0|sh",
+		"wlan0&&id",
+		"`id`",
+	}
+	for _, iface := range invalid {
+		if isValidIface(iface) {
+			t.Errorf("expected iface %q to be invalid", iface)
+		}
+	}
+}
+
+func TestRejectInvalidIface(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("BFR_DATA_DIR", tempDir)
+
+	mgr := newManager()
+	mgr.dataPath = filepath.Join(tempDir, "qos.json")
+
+	cfg := &QoSConfig{
+		Enabled:        true,
+		Engine:         "tc",
+		GlobalDownload: 50,
+		GlobalUpload:   20,
+	}
+
+	badIfaces := []string{
+		"wlan0; id",
+		"$(whoami)",
+		"a/b",
+		"wlan 0",
+		"abcdefghijklmnop",
+	}
+
+	for _, iface := range badIfaces {
+		if err := mgr.ApplyQoSOnInterface(cfg, iface); err == nil || !strings.Contains(err.Error(), "invalid network interface name") {
+			t.Errorf("ApplyQoSOnInterface(%q): expected invalid interface error, got %v", iface, err)
+		}
+		var count int
+		if err := mgr.applyTCHTB(iface, cfg, &count); err == nil || !strings.Contains(err.Error(), "invalid network interface name") {
+			t.Errorf("applyTCHTB(%q): expected invalid interface error, got %v", iface, err)
+		}
+		if err := mgr.applyIPTablesMangle(iface, cfg, &count); err == nil || !strings.Contains(err.Error(), "invalid network interface name") {
+			t.Errorf("applyIPTablesMangle(%q): expected invalid interface error, got %v", iface, err)
+		}
+		if count != 0 {
+			t.Errorf("expected rulesCount to remain 0 for invalid iface %q, got %d", iface, count)
+		}
+	}
+
+	// Ensure OnTetheringChanged ignores invalid interface names cleanly.
+	mgr.detectedIface = "ap0"
+	mgr.OnTetheringChanged("wlan0; id")
+	if mgr.detectedIface != "ap0" {
+		t.Errorf("expected detectedIface to remain 'ap0', got %q", mgr.detectedIface)
+	}
 }

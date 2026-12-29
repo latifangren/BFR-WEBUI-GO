@@ -55,6 +55,11 @@ var (
 	tailViewers int
 )
 
+// tailLogShellCommand returns a safely quoted shell command for tailing logFile.
+func tailLogShellCommand(logFile string) string {
+	return "tail -n 50 -f " + shellQuote(logFile)
+}
+
 // acquireTailLog starts the shared tail process if needed and registers a viewer.
 func acquireTailLog() {
 	tailMu.Lock()
@@ -68,7 +73,7 @@ func acquireTailLog() {
 	if _, err := os.Stat(logFile); err != nil {
 		logFile = GetClashBasePath() + "/run/runs.log"
 	}
-	cmd := exec.Command(config.SUBin, "-c", "tail -n 50 -f "+logFile)
+	cmd := exec.Command(config.SUBin, "-c", tailLogShellCommand(logFile))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return
