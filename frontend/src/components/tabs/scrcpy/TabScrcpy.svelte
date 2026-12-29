@@ -308,9 +308,14 @@
         if (canvasEl.width !== frameW || canvasEl.height !== frameH) {
           canvasEl.width = frameW
           canvasEl.height = frameH
-          detectedWidth = frameW
-          detectedHeight = frameH
         }
+        // Always sync detected dims: metadata presets the canvas to the
+        // video size, so the first frame often matches the canvas while
+        // detectedWidth/Height still hold the 1080x2400 defaults. On a
+        // cover display that left the stage portrait and touch mapping
+        // swapped (center tap landed at quarter-x, bottom-y).
+        detectedWidth = frameW
+        detectedHeight = frameH
 
         const ctx = canvasEl.getContext('2d', { alpha: false, desynchronized: true })
         if (ctx) {
@@ -420,6 +425,8 @@
             canvasEl.width = meta.videoWidth || meta.width
             canvasEl.height = meta.videoHeight || meta.height
           }
+          if (meta.videoWidth) detectedWidth = meta.videoWidth
+          if (meta.videoHeight) detectedHeight = meta.videoHeight
         }
       } catch (err) {
         console.warn('[Scrcpy] Malformed metadata JSON:', err)
