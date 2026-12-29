@@ -203,6 +203,20 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 	if h.isRunning {
 		// If running with the same display and max size, reuse
 		if h.cfg.DisplayID == cfg.DisplayID && h.cfg.MaxSize == cfg.MaxSize && h.cfg.BitRate == cfg.BitRate && h.cfg.MaxFps == cfg.MaxFps {
+			// Reuse the running server, but still honor a changed
+			// turn-screen-off setting: toggling the checkbox and
+			// restarting the stream used to do nothing because the
+			// reuse path returned before the power command.
+			if cfg.TurnScreenOff != h.cfg.TurnScreenOff {
+				h.cfg.TurnScreenOff = cfg.TurnScreenOff
+				go func(off bool) {
+					if h.SetScreenPower(!off) == nil {
+						h.mu.Lock()
+						h.screenOff = off
+						h.mu.Unlock()
+					}
+				}(cfg.TurnScreenOff)
+			}
 			return nil
 		}
 		// Config changed, restart server
