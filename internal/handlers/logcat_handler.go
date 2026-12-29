@@ -1,17 +1,16 @@
 package handlers
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strings"
 	"sync"
 
 	"bfr-webui-go/internal/auth"
-	"bfr-webui-go/internal/config"
+	"bfr-webui-go/internal/logcat"
 	"bfr-webui-go/internal/logger"
 	"github.com/gorilla/websocket"
 )
@@ -56,28 +55,15 @@ func (h *LogcatHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, config.SUBin, "-c", "logcat -v time")
-	stdout, err := cmd.StdoutPipe()
+	cmd, stdout, err := logcat.Start(ctx)
 	if err != nil {
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("Failed to pipe logcat stdout\r\n"))
+		if errors.Is(err, logcat.ErrPipe) {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte("Failed to pipe logcat stdout\r\n"))
+		} else {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte("Failed to start logcat process\r\n"))
+		}
 		return
 	}
-
-	if err := cmd.Start(); err != nil {
-		cmdFallback := exec.CommandContext(ctx, "logcat", "-v", "time")
-		stdout, err = cmdFallback.StdoutPipe()
-		if err != nil || cmdFallback.Start() != nil {
-			_ = conn.WriteMessage(websocket.TextMessage, []byte("Failed to start logcat process\r\n"))
-			return
-		}
-		cmd = cmdFallback
-	}
-
-	defer func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-	}()
 
 	var writeMux sync.Mutex
 	writeWS := func(msg string) error {
@@ -97,16 +83,12 @@ func (h *LogcatHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	defer func() {
+		_ = conn.Close()
+		<-done
+	}()
 
-	// Read logcat stdout scanner loop
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if err := writeWS(line + "\n"); err != nil {
-			break
-		}
-	}
-	if err := scanner.Err(); err != nil {
+	if err := logcat.StreamCmd(cancel, cmd, stdout, writeWS); err != nil {
 		logger.Get().Warnf("logcat", "Logcat output scan failed: %v", err)
 	}
 }

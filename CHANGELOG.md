@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.2] - Unreleased
+### Fixed
+- **Scrcpy Display Selector**: The Main/Cover target-display selector now actually works. `display_id` is passed to the server as `--display-id=`, and the bundled `scrcpy-server.jar` is rebuilt from our ScrcpyForAndroid-mod fork (`feat/display-id`) where the server honors that argument for both capture and touch injection — previously the backend never sent it and the jar hardcoded display 0, so on a folded Z Flip3 the cover-screen UI was shown but touches landed on the sleeping main display.
+
+- **Scrcpy Cover Display Geometry**: Detected frame dimensions now always sync from metadata and decoded frames. Metadata presets the canvas to the video size, so the first frame matched the canvas and the 1080x2400 defaults stuck — on a 512x260 cover display the stage stayed portrait with the cover UI in a middle band, and touch mapping swapped axes (a center tap landed at quarter-x, bottom-y).
+
+- **Scrcpy Virtual Display**: New Virtual target display creates an own-content 1920x1080 (DeX landscape) virtual display on the phone and launches the launcher there, so a folded foldable (physical main display off, renders nothing) gets a fully usable remote screen. Server support lives in the ScrcpyForAndroid-mod fork (`--new-display=WxH/DPI`); touch and keys inject into the created display.
+- **QoS Actually Applies**: QoS commands were passed a raw `5`/`10` where a `time.Duration` was expected — 5/10 nanoseconds — so every `tc`/`iptables` call timed out before it could run and QoS silently did nothing. Timeouts are now real seconds, and IPv6 addresses in hashlimit rule names are sanitized (colons are illegal there).
+- **Input Validation Hardening**: CPU governor, Tailscale auth key, and ZeroTier network ID are validated and shell-quoted before reaching root shell commands, matching the validation VM settings already had.
+- **Process Reapers**: Logcat streaming and tunnel processes (cloudflared/ngrok/pinggy) now reap their children with `cmd.Wait()` and kill whole process groups on stop, so repeated connect/disconnect no longer leaves zombies or stale active state.
+- **Charger Limiter State Sync**: The latched hardware charge switch (`batt_slate_mode`) is read back across webui restarts instead of trusting in-memory state, so the limiter UI matches the hardware after a restart.
+- **StayAwake Toggle on Reuse**: Toggling "Keep device awake" and restarting the stream now applies immediately instead of being ignored by the server-reuse path.
+
+- **Turn Screen Off Fixed**: The "Turn off physical screen on stream launch" option sent a custom power command the server jar never handled, so the physical screen stayed on. The rebuilt jar now applies `SurfaceControl.setDisplayPowerMode` to the physical displays, and BFR restores power when the stream stops.
+
+### Changed
+- **Scrcpy Lifecycle Hardening**: The hub now uses an acyclic locking order (`startMu` → `controlMu` → leaf `mu` never held during I/O), session IDs guard every goroutine against touching a newer session, client registration is atomic with server start, and a dead server process cleans its session up immediately. This removes the intermittent "black screen until browser refresh" class of failures.
+- **Codebase Modularization**: Scrcpy backend/frontend, proxy, EFS/proxy handlers, logcat service, Overview/Shannon tabs, Appearance modal, and Qualcomm EFS/NV components are split into focused modules instead of monolithic files; frontend fetch/EventSource calls are centralized in the API client, and `!nomodem` build tags are aligned across vendor packages.
+
+
 ## [1.3.1] - 2026-12-29
 ### Fixed
 - **Scrcpy Unicode Keyboard Input**: PC keyboard capture now types non-ASCII text correctly. Android's shell `input text` command is ASCII-only and silently dropped composed characters, so IME input such as Vietnamese Telex looked like it deleted text (the IME's Backspace landed, the composed character did not). Non-ASCII text now goes through a small `text_inject.dex` helper run as the shell UID (KeyCharacterMap events with clipboard-paste fallback, previous clipboard restored; running it as root made Android reject its `com.android.shell` clipboard claim, which would have broken paste for unmapped diacritics), ASCII keeps the fast path, and apostrophes/`&`/other punctuation are no longer stripped from typed text. Keyboard capture also ignores in-progress IME composition events.

@@ -1,3 +1,5 @@
+//go:build !nomodem
+
 package efs
 
 // CapabilityFileStatus represents the presence, readability, and write-only nature of an EFS capability file.

@@ -141,6 +141,10 @@ func readSysfsTrim(path string) string {
 
 // ApplyClusterSettings applies governor and frequency bounds for a policy.
 func ApplyClusterSettings(policyID int, governor string, minFreq, maxFreq int64) error {
+	if governor != "" && !isValidIdentifier(governor) {
+		return fmt.Errorf("invalid cpu governor: %q", governor)
+	}
+
 	pDir := fmt.Sprintf("/sys/devices/system/cpu/cpufreq/policy%d", policyID)
 
 	var cmds []string
@@ -182,6 +186,9 @@ func ApplyClusterSettings(policyID int, governor string, minFreq, maxFreq int64)
 func ApplyGlobalGovernor(governor string) error {
 	if governor == "" {
 		return nil
+	}
+	if !isValidIdentifier(governor) {
+		return fmt.Errorf("invalid cpu governor: %q", governor)
 	}
 	cmd := fmt.Sprintf("for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -f $f ] && echo %s > $f; done", governor)
 	_, err := config.ExecSuTimeout(5*time.Second, cmd)

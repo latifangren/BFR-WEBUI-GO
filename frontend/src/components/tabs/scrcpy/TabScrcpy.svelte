@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount } from 'svelte'
   import {
     Smartphone,
     Play,
@@ -33,16 +33,32 @@
   import Input from '../../ui/Input.svelte'
   import { WebSocketClient } from '../../../ws/socket'
   import { toastStore } from '../../../stores/toast.svelte'
-  import { themeStore } from '../../../stores/theme.svelte'
-  import SakugaCheckbox from '../../ui/SakugaCheckbox.svelte'
+  import ScrcpySettingsCard from './ScrcpySettingsCard.svelte'
+  import ScrcpyDiagnosticsCard from './ScrcpyDiagnosticsCard.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
+  import type { StreamEngine } from './types'
+  import {
+    buildScrcpyWsPath,
+    isJpegData,
+    isStatusMessage,
+    isValidMetadata,
+    parseBinaryPacket,
+  } from './protocol'
+  import { ScrcpyDecoder } from './decoder'
+  import {
+    getCanvasCoordinates,
+    ImeDeduplicator,
+    KEYBOARD_KEYCODE_MAP,
+  } from './input'
+
+  const RECONNECT_BACKOFF_MS = [1500, 3000, 5000]
 
   // --- Runtime Streaming & Device State ---
   let isMirroring = $state(false)
   let isConnecting = $state(false)
   let fps = $state(0)
   let totalFrames = $state(0)
-  let streamEngine = $state<'webcodecs' | 'mjpeg' | 'idle'>('idle')
+  let streamEngine = $state<StreamEngine>('idle')
   // Frame (stream) dimensions: drive the stage aspect ratio only. The stream
   // is capped by the resolution limit, so these are NOT touch coordinates.
   let detectedWidth = $state(1080)
@@ -61,7 +77,7 @@
   let bitRate = $state(8000000) // 2M, 4M, 8M, 16M, 24M, 32M or custom
   let customBitrateMbps = $state(8)
   let maxFps = $state(60) // 30 FPS vs 60 FPS
-  let displayId = $state(0) // Main (0) vs Cover (1)
+  let displayId = $state(0) // Main (0) vs Cover (1) vs Virtual (2, own-content display)
   let turnScreenOff = $state(false)
   let stayAwake = $state(true)
   let settingsChanged = $state(false)
@@ -81,26 +97,27 @@
   // characters arrive via compositionend/input here, not as plain keydowns
   // on window.
   let captureEl: HTMLTextAreaElement | null = $state(null)
-  let wsClient: WebSocketClient | null = null
-  let videoDecoder: any = null
-  let cachedSpsPps: Uint8Array | null = null
-  let isDecoderConfigured = false
-  let configuredCodec = ''
-  // Acceleration fallback tiers, probed with VideoDecoder.isConfigSupported.
-  // Some GPUs (e.g. NVIDIA on dual-graphics laptops) black-screen with
-  // prefer-hardware, so a decoder error steps down one tier and retries.
-  const accelTiers = ['prefer-hardware', 'no-preference', 'prefer-software'] as const
-  let accelTier = 0
-  let decoderGeneration = 0
-  let awaitingKeyframe = false
-  // Latest keyframe seen while the decoder was still configuring. The async
-  // isConfigSupported probe can outlast the first IDR; without buffering it,
-  // a static screen stays black until the encoder happens to send another.
-  let pendingKeyframe: { data: Uint8Array; pts: number } | null = null
 
-  let frameCounter = 0
+  let wsClient: WebSocketClient | null = null
   let fpsInterval: ReturnType<typeof setInterval> | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let reconnectAttempts = 0
+  let isManualStop = false
+  let isComponentDestroyed = false
+  let statusTerminalHandled = false
+  let frameCounter = 0
   let lastMoveTime = 0
+
+  const imeDeduplicator = new ImeDeduplicator(50)
+  const decoder = new ScrcpyDecoder({
+    onFrame: renderVideoFrame,
+    onCodecChange: (codec) => {
+      codecName = codec
+    },
+    onNeedKeyframe: () => {
+      requestKeyframe()
+    },
+  })
 
   // Dynamic Aspect Ratio calculated from stream resolution
   let aspectRatio = $derived(
@@ -113,189 +130,37 @@
   // shrink them to a short strip.
   let isLandscape = $derived(detectedWidth > detectedHeight)
 
-  // Resolution options
-  const resolutionOptions = $derived([
-    { label: 'Native 1:1', value: 0, desc: $LL.scrcpy.stream.nativeDesc() },
-    { label: '1440p', value: 2560, desc: 'Ultra (2560)' },
-    { label: '1080p', value: 1920, desc: 'FHD (1920)' },
-    { label: '720p', value: 1280, desc: 'HD (1280)' },
-    { label: '540p', value: 960, desc: $LL.scrcpy.stream.fastDesc() },
-  ])
-
-  // Bitrate options
-  const bitrateOptions = $derived([
-    { label: '2M', value: 2000000, desc: $LL.scrcpy.stream.bitrateLow() },
-    { label: '4M', value: 4000000, desc: $LL.scrcpy.stream.bitrateBalanced() },
-    { label: '8M', value: 8000000, desc: $LL.scrcpy.stream.bitrateHigh() },
-    { label: '16M', value: 16000000, desc: $LL.scrcpy.stream.bitrateVeryHigh() },
-    { label: '24M', value: 24000000, desc: 'Ultra' },
-    { label: '32M', value: 32000000, desc: $LL.scrcpy.stream.bitrateNearLossless() },
-  ])
-
   onMount(() => {
     window.addEventListener('keydown', handleGlobalKeyDown)
     document.addEventListener('fullscreenchange', handleFullscreenChange)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       cleanup()
     }
   })
 
-  onDestroy(() => {
-    cleanup()
-  })
-
   function cleanup() {
+    isComponentDestroyed = true
     window.removeEventListener('keydown', handleGlobalKeyDown)
     document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
     stopMirroring()
+    decoder.destroy()
   }
 
   function handleFullscreenChange() {
     isFullscreen = !!document.fullscreenElement
   }
 
-  // --- Helper: Parse H.264 SPS profile & level to RFC 6381 codec string ---
-  function parseH264Sps(nalData: Uint8Array): string | null {
-    let i = 0
-    while (i < nalData.length - 4) {
-      if (
-        (nalData[i] === 0 && nalData[i + 1] === 0 && nalData[i + 2] === 1) ||
-        (nalData[i] === 0 && nalData[i + 1] === 0 && nalData[i + 2] === 0 && nalData[i + 3] === 1)
-      ) {
-        const offset = nalData[i + 2] === 1 ? i + 3 : i + 4
-        const nalType = nalData[offset] & 0x1f
-        if (nalType === 7 && offset + 3 < nalData.length) {
-          const profileIdc = nalData[offset + 1]
-          const constraintFlags = nalData[offset + 2]
-          const levelIdc = nalData[offset + 3]
-          const toHex = (n: number) => n.toString(16).padStart(2, '0')
-          return `avc1.${toHex(profileIdc)}${toHex(constraintFlags)}${toHex(levelIdc)}`
-        }
-      }
-      i++
-    }
-    return null
-  }
-
-  // Helper: extract 64-bit big-endian PTS safely
-  function parsePts(view: DataView): number {
-    try {
-      return Number(view.getBigUint64(1, false))
-    } catch {
-      const hi = view.getUint32(1, false)
-      const lo = view.getUint32(5, false)
-      return hi * 4294967296 + lo
+  function handleVisibilityChange() {
+    if (document.visibilityState === 'visible' && isMirroring) {
+      requestKeyframe()
     }
   }
 
-  // --- WebCodecs Engine Initialization & Configuration ---
-  // Configures (or reconfigures) the decoder for the given codec string.
-  // Called when SPS/PPS arrives so the codec is the real one, and again
-  // whenever it changes (rotation, resolution switch). Acceleration is
-  // probed tier by tier instead of assuming prefer-hardware works.
-  async function initOrConfigureDecoder(codec: string) {
-    if (typeof window === 'undefined' || !('VideoDecoder' in window)) {
-      console.warn('[Scrcpy] Browser does not support WebCodecs VideoDecoder. Using fallback.')
-      return false
-    }
-    const targetCodec = codec || 'avc1.640033'
-    if (isDecoderConfigured && configuredCodec === targetCodec && videoDecoder?.state === 'configured') {
-      return true
-    }
-    const generation = ++decoderGeneration
-
-    try {
-      // Probe from the current tier downward for a supported configuration.
-      let chosen: (typeof accelTiers)[number] | null = null
-      for (let tier = accelTier; tier < accelTiers.length; tier++) {
-        try {
-          // @ts-ignore - VideoDecoder global
-          const support = await VideoDecoder.isConfigSupported({
-            codec: targetCodec,
-            optimizeForLatency: true,
-            hardwareAcceleration: accelTiers[tier],
-          })
-          if (generation !== decoderGeneration) return false
-          if (support?.supported) {
-            chosen = accelTiers[tier]
-            accelTier = tier
-            break
-          }
-        } catch {
-          // Probe failure counts as unsupported; try the next tier.
-        }
-      }
-      if (!chosen) {
-        // Nothing probed as supported; last resort is a plain software try.
-        chosen = 'prefer-software'
-        accelTier = accelTiers.length - 1
-      }
-
-      if (!videoDecoder || videoDecoder.state === 'closed') {
-        // @ts-ignore - VideoDecoder global
-        videoDecoder = new VideoDecoder({
-          output: (frame: any) => {
-            renderVideoFrame(frame)
-          },
-          error: (err: any) => {
-            console.error('[WebCodecs] Decoder error:', err)
-            handleDecoderFailure()
-          },
-        })
-      } else if (videoDecoder.state === 'configured') {
-        videoDecoder.reset()
-      }
-
-      videoDecoder.configure({
-        codec: targetCodec,
-        optimizeForLatency: true,
-        hardwareAcceleration: chosen,
-      })
-      isDecoderConfigured = true
-      configuredCodec = targetCodec
-      // A fresh decoder can only start from an IDR keyframe. If one arrived
-      // while the probe above was running, replay it now instead of waiting
-      // for the encoder to send another (a static screen may not).
-      awaitingKeyframe = true
-      if (pendingKeyframe) {
-        const { data, pts } = pendingKeyframe
-        pendingKeyframe = null
-        try {
-          // @ts-ignore - EncodedVideoChunk global
-          videoDecoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: pts, data }))
-          awaitingKeyframe = false
-        } catch (err) {
-          console.warn('[WebCodecs] Buffered keyframe decode failed:', err)
-        }
-      }
-      console.info(`[WebCodecs] Decoder configured: ${targetCodec} (${chosen})`)
-      return true
-    } catch (err) {
-      console.warn('[WebCodecs] Configuration error:', err)
-      handleDecoderFailure()
-      return false
-    }
-  }
-
-  // Step down one acceleration tier and reconfigure after a decoder error,
-  // instead of leaving a permanently black screen.
-  function handleDecoderFailure() {
-    isDecoderConfigured = false
-    configuredCodec = ''
-    if (videoDecoder && videoDecoder.state !== 'closed') {
-      try {
-        videoDecoder.close()
-      } catch {}
-      videoDecoder = null
-    }
-    if (accelTier < accelTiers.length - 1) {
-      accelTier++
-      console.warn(`[WebCodecs] Retrying decoder with ${accelTiers[accelTier]}`)
-      void initOrConfigureDecoder(codecName)
-    } else {
-      console.error('[WebCodecs] All decoder acceleration tiers failed.')
-    }
+  function requestKeyframe() {
+    sendEvent({ action: 'request_keyframe' })
   }
 
   // Render decoded video frame to canvas
@@ -308,9 +173,14 @@
         if (canvasEl.width !== frameW || canvasEl.height !== frameH) {
           canvasEl.width = frameW
           canvasEl.height = frameH
-          detectedWidth = frameW
-          detectedHeight = frameH
         }
+        // Always sync detected dims: metadata presets the canvas to the
+        // video size, so the first frame often matches the canvas while
+        // detectedWidth/Height still hold the 1080x2400 defaults. On a
+        // cover display that left the stage portrait and touch mapping
+        // swapped (center tap landed at quarter-x, bottom-y).
+        detectedWidth = frameW
+        detectedHeight = frameH
 
         const ctx = canvasEl.getContext('2d', { alpha: false, desynchronized: true })
         if (ctx) {
@@ -331,29 +201,86 @@
     }
   }
 
-  // --- WebSocket Stream Lifecycle ---
-  function startMirroring() {
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+  function cancelReconnect() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  function scheduleReconnect() {
+    if (isManualStop || isComponentDestroyed || reconnectTimer !== null) {
+      return
+    }
+    if (reconnectAttempts >= RECONNECT_BACKOFF_MS.length) {
+      reconnectAttempts = 0
+      isPhysicalScreenOff = false
+      toastStore.error($LL.scrcpy.toasts.lost(), $LL.scrcpy.toasts.lostTitle())
       return
     }
 
-    stopMirroring()
+    const delay = RECONNECT_BACKOFF_MS[reconnectAttempts]
+    reconnectAttempts++
+    isConnecting = true
+    console.info(`[Scrcpy] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${RECONNECT_BACKOFF_MS.length})`)
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (!isManualStop && !isComponentDestroyed) {
+        startMirroring()
+      }
+    }, delay)
+  }
+
+  function teardownSession() {
+    if (wsClient) {
+      wsClient.disconnect()
+      wsClient = null
+    }
+
+    decoder.reset()
+
+    if (fpsInterval) {
+      clearInterval(fpsInterval)
+      fpsInterval = null
+    }
+
+    imeDeduplicator.reset()
+    isMirroring = false
+    isConnecting = false
+    fps = 0
+    streamEngine = 'idle'
+  }
+
+  // --- WebSocket Stream Lifecycle ---
+  function startMirroring() {
+    if (
+      wsClient &&
+      (wsClient.readyState === WebSocket.OPEN ||
+        wsClient.readyState === WebSocket.CONNECTING)
+    ) {
+      return
+    }
+
+    cancelReconnect()
+    isManualStop = false
+    statusTerminalHandled = false
+    teardownSession()
+
     isConnecting = true
     totalFrames = 0
     frameCounter = 0
     fps = 0
     settingsChanged = false
 
-    const queryParams = new URLSearchParams({
-      max_size: maxSize.toString(),
-      bit_rate: bitRate.toString(),
-      max_fps: maxFps.toString(),
-      display_id: displayId.toString(),
-      stay_awake: stayAwake ? 'true' : 'false',
-      screen_off: turnScreenOff ? 'true' : 'false',
+    const path = buildScrcpyWsPath({
+      maxSize,
+      bitRate,
+      maxFps,
+      displayId,
+      stayAwake,
+      turnScreenOff,
     })
-
-    const path = `/api/scrcpy/ws?${queryParams.toString()}`
 
     try {
       wsClient = new WebSocketClient({
@@ -361,11 +288,11 @@
         autoReconnect: false,
         binaryType: 'arraybuffer',
         onOpen: () => {
+          reconnectAttempts = 0
           isConnecting = false
           isMirroring = true
           streamEngine = 'webcodecs'
-          // Decoder is configured when the SPS/PPS config packet arrives,
-          // so it gets the real codec instead of a guessed default.
+          isPhysicalScreenOff = turnScreenOff
 
           // Start 1-second FPS ticker
           if (fpsInterval) clearInterval(fpsInterval)
@@ -380,49 +307,90 @@
           handleIncomingMessage(data)
         },
         onClose: () => {
-          stopMirroring()
+          if (statusTerminalHandled) {
+            statusTerminalHandled = false
+            return
+          }
+          teardownSession()
+          if (!isManualStop && !isComponentDestroyed) {
+            scheduleReconnect()
+          } else {
+            isPhysicalScreenOff = false
+          }
         },
-        onError: () => {
-          stopMirroring()
-          toastStore.error($LL.scrcpy.toasts.lost(), $LL.scrcpy.toasts.lostTitle())
+        onError: (err) => {
+          console.warn('[Scrcpy] WebSocket error:', err)
         },
       })
 
       wsClient.connect()
     } catch (err) {
       console.error('[Scrcpy] Connect failed:', err)
-      stopMirroring()
+      teardownSession()
+      if (!isManualStop && !isComponentDestroyed) {
+        scheduleReconnect()
+      }
     }
   }
 
+  function stopMirroring() {
+    isManualStop = true
+    cancelReconnect()
+    reconnectAttempts = 0
+    statusTerminalHandled = false
+    teardownSession()
+    isPhysicalScreenOff = false
+  }
+
+  function restartMirroring() {
+    stopMirroring()
+    startMirroring()
+  }
+
   function handleIncomingMessage(data: string | ArrayBuffer | Blob) {
-    // 1. Text Message: Metadata JSON
+    // 1. Text Message: Metadata or Status JSON
     if (typeof data === 'string') {
       try {
-        const meta = JSON.parse(data)
-        if (meta.type === 'metadata') {
-          if (meta.width) deviceWidth = meta.width
-          if (meta.height) deviceHeight = meta.height
-          if (meta.videoWidth) streamWidth = meta.videoWidth
-          if (meta.videoHeight) streamHeight = meta.videoHeight
-          if (meta.engine === 'mjpeg') {
-            streamEngine = 'mjpeg'
-          } else {
-            streamEngine = 'webcodecs'
+        const parsed: unknown = JSON.parse(data)
+        if (isValidMetadata(parsed)) {
+          if (parsed.width) deviceWidth = parsed.width
+          if (parsed.height) deviceHeight = parsed.height
+          if (parsed.videoWidth) streamWidth = parsed.videoWidth
+          if (parsed.videoHeight) streamHeight = parsed.videoHeight
+          streamEngine = parsed.engine === 'mjpeg' ? 'mjpeg' : 'webcodecs'
+          if (parsed.codec) {
+            codecName = parsed.codec
+            decoder.setCodecName(parsed.codec)
           }
-          if (meta.codec) {
-            codecName = meta.codec
-          }
-          if (meta.encoder) {
-            hardwareEncoderName = meta.encoder
+          if (parsed.encoder) {
+            hardwareEncoderName = parsed.encoder
           }
           if (canvasEl) {
-            canvasEl.width = meta.videoWidth || meta.width
-            canvasEl.height = meta.videoHeight || meta.height
+            canvasEl.width = parsed.videoWidth || parsed.width || canvasEl.width
+            canvasEl.height = parsed.videoHeight || parsed.height || canvasEl.height
+          }
+          if (parsed.videoWidth) detectedWidth = parsed.videoWidth
+          if (parsed.videoHeight) detectedHeight = parsed.videoHeight
+        } else if (isStatusMessage(parsed)) {
+          if (parsed.state === 'replaced') {
+            statusTerminalHandled = true
+            stopMirroring()
+            toastStore.warning(
+              parsed.reason || 'Stream session was replaced by another browser tab.',
+              $LL.scrcpy.title()
+            )
+          } else if (parsed.state === 'stopped' || parsed.state === 'error') {
+            statusTerminalHandled = true
+            teardownSession()
+            if (!isManualStop && !isComponentDestroyed) {
+              scheduleReconnect()
+            } else {
+              isPhysicalScreenOff = false
+            }
           }
         }
       } catch (err) {
-        console.warn('[Scrcpy] Malformed metadata JSON:', err)
+        console.warn('[Scrcpy] Malformed control JSON:', err)
       }
       return
     }
@@ -432,80 +400,19 @@
       const u8 = new Uint8Array(data)
       if (u8.length === 0) return
 
-      // Fallback check: JPEG SOI (0xFF, 0xD8) or engine is mjpeg
-      if (streamEngine === 'mjpeg' || (u8.length > 2 && u8[0] === 0xff && u8[1] === 0xd8)) {
+      if (streamEngine === 'mjpeg' || isJpegData(u8)) {
         streamEngine = 'mjpeg'
         renderJpegFallback(data)
         return
       }
 
-      // H.264 WebCodecs packet format:
-      // [0]: Flag (2 = Config SPS/PPS, 1 = Keyframe, 0 = Delta)
-      // [1..8]: PTS (uint64 big-endian)
-      // [9..]: NAL bytes
-      if (u8.length < 9) return
-      const flag = u8[0]
-      const view = new DataView(data)
-      const pts = parsePts(view)
-      const nalData = u8.subarray(9)
+      const packet = parseBinaryPacket(data)
+      if (!packet) return
 
-      if (flag === 2) {
-        // CONFIG packet (SPS/PPS)
-        cachedSpsPps = nalData
-        const detectedCodec = parseH264Sps(nalData)
-        if (detectedCodec && detectedCodec !== codecName) {
-          codecName = detectedCodec
-          // A keyframe buffered from the previous codec/shape is stale.
-          pendingKeyframe = null
-        }
-        void initOrConfigureDecoder(codecName)
-        return
-      }
-
-      if (flag === 1 || flag === 0) {
-        // Assemble NAL chunk. Prepend SPS/PPS if this is an IDR keyframe
-        let chunkData: Uint8Array
-        if (flag === 1 && cachedSpsPps && cachedSpsPps.length > 0) {
-          chunkData = new Uint8Array(cachedSpsPps.length + nalData.length)
-          chunkData.set(cachedSpsPps, 0)
-          chunkData.set(nalData, cachedSpsPps.length)
-        } else {
-          chunkData = nalData
-        }
-
-        if (!videoDecoder || videoDecoder.state !== 'configured') {
-          // Decoder still probing/configuring: keep the keyframe for replay
-          // instead of dropping the only IDR a static screen may send.
-          if (flag === 1) {
-            pendingKeyframe = { data: chunkData.slice(), pts }
-          }
-          void initOrConfigureDecoder(codecName)
-          return
-        }
-        if (awaitingKeyframe && flag !== 1) {
-          return
-        }
-        if (flag === 1) {
-          awaitingKeyframe = false
-          // Keep the latest keyframe so a decoder-error tier retry can
-          // restart decoding immediately instead of waiting for a new IDR.
-          pendingKeyframe = { data: chunkData.slice(), pts }
-        }
-
-        try {
-          // @ts-ignore - EncodedVideoChunk global
-          const chunk = new EncodedVideoChunk({
-            type: flag === 1 ? 'key' : 'delta',
-            timestamp: pts,
-            data: chunkData,
-          })
-
-          if (videoDecoder && videoDecoder.state === 'configured') {
-            videoDecoder.decode(chunk)
-          }
-        } catch (err) {
-          console.warn('[WebCodecs] Error decoding chunk:', err)
-        }
+      if (packet.flag === 2) {
+        decoder.handleConfig(packet.nalData)
+      } else if (packet.flag === 0 || packet.flag === 1) {
+        decoder.handleFrame(packet.flag, packet.pts, packet.nalData)
       }
     } else if (data instanceof Blob) {
       renderJpegFallback(data)
@@ -537,39 +444,6 @@
     }
   }
 
-  function stopMirroring() {
-    if (wsClient) {
-      wsClient.disconnect()
-      wsClient = null
-    }
-
-    if (videoDecoder) {
-      try {
-        if (videoDecoder.state !== 'closed') {
-          videoDecoder.close()
-        }
-      } catch {}
-      videoDecoder = null
-    }
-
-    if (fpsInterval) {
-      clearInterval(fpsInterval)
-      fpsInterval = null
-    }
-
-    isDecoderConfigured = false
-    configuredCodec = ''
-    accelTier = 0
-    decoderGeneration++
-    awaitingKeyframe = false
-    pendingKeyframe = null
-    cachedSpsPps = null
-    isMirroring = false
-    isConnecting = false
-    fps = 0
-    streamEngine = 'idle'
-  }
-
   // --- Remote Input & Control Events ---
   function sendEvent(evt: Record<string, unknown>) {
     if (wsClient && wsClient.readyState === WebSocket.OPEN) {
@@ -593,52 +467,15 @@
     toastStore.success($LL.scrcpy.toasts.quickSent({ text: str }), $LL.scrcpy.toasts.quickSentTitle())
   }
 
-  // --- Dynamic Canvas Coordinate Mapping ---
-  function getCanvasCoordinates(e: PointerEvent): { x: number; y: number } {
-    if (!canvasEl) return { x: 0, y: 0 }
-    const rect = canvasEl.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 }
-
-    // Touch coordinates live in physical display space, not stream space:
-    // the stream is capped by the resolution limit (e.g. a 2400x1080
-    // landscape display streams at 1280x576), so mapping clicks onto frame
-    // dimensions compresses touches toward the top-left. Orient the device
-    // dimensions to match the current frame.
-    const frameW = detectedWidth || 1080
-    const frameH = detectedHeight || 2400
-    const frameLandscape = frameW > frameH
-    const deviceLandscape = deviceWidth > deviceHeight
-    const devW = frameLandscape === deviceLandscape ? deviceWidth : deviceHeight
-    const devH = frameLandscape === deviceLandscape ? deviceHeight : deviceWidth
-
-    // Compute exact rendered video area within canvas (handling any letterbox / aspect-ratio offsets)
-    const containerAspect = rect.width / rect.height
-    const screenAspect = frameW / frameH
-
-    let renderW = rect.width
-    let renderH = rect.height
-    let offsetX = 0
-    let offsetY = 0
-
-    if (containerAspect > screenAspect) {
-      // Container is wider than phone aspect ratio: letterbox on left and right
-      renderW = rect.height * screenAspect
-      offsetX = (rect.width - renderW) / 2
-    } else {
-      // Container is taller than phone aspect ratio: letterbox on top and bottom
-      renderH = rect.width / screenAspect
-      offsetY = (rect.height - renderH) / 2
-    }
-
-    const clickX = e.clientX - rect.left - offsetX
-    const clickY = e.clientY - rect.top - offsetY
-
-    const clampedX = Math.max(0, Math.min(clickX, renderW))
-    const clampedY = Math.max(0, Math.min(clickY, renderH))
-
-    const x = Math.round((clampedX / renderW) * devW)
-    const y = Math.round((clampedY / renderH) * devH)
-    return { x, y }
+  function getPointerCoords(e: PointerEvent): { x: number; y: number } {
+    return getCanvasCoordinates(
+      e,
+      canvasEl,
+      deviceWidth,
+      deviceHeight,
+      detectedWidth,
+      detectedHeight
+    )
   }
 
   function handlePointerDown(e: PointerEvent) {
@@ -646,7 +483,7 @@
     try {
       canvasEl.setPointerCapture(e.pointerId)
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'down', x, y, pointerId: e.pointerId })
     // Canvas clicks steal focus from the capture textarea; take it back so
     // IME composition keeps working after tapping the screen.
@@ -661,7 +498,7 @@
     if (now - lastMoveTime < 14) return // Rate-limit to ~70Hz for smooth WS transfer
     lastMoveTime = now
 
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'move', x, y, pointerId: e.pointerId })
   }
 
@@ -672,7 +509,7 @@
         canvasEl.releasePointerCapture(e.pointerId)
       }
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'up', x, y, pointerId: e.pointerId })
   }
 
@@ -683,82 +520,65 @@
         canvasEl.releasePointerCapture(e.pointerId)
       }
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
-    sendEvent({ action: 'up', x, y, pointerId: e.pointerId })
+    const { x, y } = getPointerCoords(e)
+    sendEvent({ action: 'cancel', x, y, pointerId: e.pointerId })
   }
 
   // --- Physical Keyboard Interceptor ---
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (!isMirroring || !isKeyboardActive) return
-
-    // Let the PC IME compose (e.g. Vietnamese Telex) inside the capture
-    // textarea; committed text arrives via compositionend/input.
-    if (e.isComposing || e.key === 'Process') return
-
-    const target = e.target as HTMLElement | null
-    const inCapture = !!captureEl && target === captureEl
-    // Never capture when typing inside other form fields
+    // Let the user type normally in the webui text box (ignore the hidden capture textarea).
+    const active = document.activeElement
     if (
-      !inCapture &&
-      target &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable)
+      active &&
+      active !== captureEl &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
     ) {
       return
     }
+    // Wait for IME composition to commit before handling keys like Enter/Backspace.
+    if (e.isComposing || e.keyCode === 229) return
 
-    const keycodeMap: Record<string, number> = {
-      Backspace: 67,
-      Enter: 66,
-      Tab: 61,
-      Escape: 4, // Back
-      ArrowUp: 19,
-      ArrowDown: 20,
-      ArrowLeft: 21,
-      ArrowRight: 22,
-      Home: 3,
-      Delete: 112,
+    // Skip modifiers alone
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return
+
+    if (e.ctrlKey && e.key.toLowerCase() === 'c') {
+      return // Allow copy
     }
 
-    if (e.key in keycodeMap) {
+    const mappedKey = KEYBOARD_KEYCODE_MAP[e.key]
+    if (mappedKey) {
       e.preventDefault()
-      sendNavKey('key', keycodeMap[e.key])
+      sendNavKey('key', mappedKey)
       return
     }
 
-    if (e.key === ' ' || e.code === 'Space') {
-      e.preventDefault()
-      sendNavKey('key', 62)
-      return
-    }
-
-    // Printable characters. Inside the capture textarea they are delivered
-    // by input/compositionend instead, so only handle them here when focus
-    // is elsewhere (capture surface lost focus).
-    if (!inCapture && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Printable characters flow through the hidden capture textarea so IME
+    // composition works; only handle them here if it lost focus.
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      if (active === captureEl) return
       e.preventDefault()
       sendEvent({ action: 'text', text: e.key })
     }
   }
 
-  // Committed text from the capture textarea: plain typing and IME
-  // composition results (Vietnamese diacritics included) both land here.
-  function handleCaptureInput(e: Event) {
+  function handleCaptureCompositionEnd(e: CompositionEvent) {
     const el = e.target as HTMLTextAreaElement
-    if ((e as InputEvent).isComposing) return
-    const text = el.value
+    const text = e.data
     el.value = ''
-    if (text) {
+    if (text && isMirroring && isKeyboardActive) {
+      imeDeduplicator.recordCompositionEnd(text)
       sendEvent({ action: 'text', text })
     }
   }
 
-  function handleCaptureCompositionEnd(e: CompositionEvent) {
+  function handleCaptureInput(e: Event) {
+    if (!isMirroring || !isKeyboardActive) return
+    if (!(e instanceof InputEvent) || e.isComposing) return
     const el = e.target as HTMLTextAreaElement
     const text = e.data || el.value
     el.value = ''
-    if (text) {
+    if (text && !imeDeduplicator.shouldSkipInput(text)) {
       sendEvent({ action: 'text', text })
     }
   }
@@ -938,7 +758,7 @@
           <Zap class="w-4 h-4 text-amber-400 shrink-0" />
           <span>{$LL.scrcpy.settingsChanged()}</span>
         </div>
-        <Button variant="outline" size="sm" class="border-amber-700 hover:bg-amber-900/40 text-amber-200" onclick={startMirroring}>
+        <Button variant="outline" size="sm" class="border-amber-700 hover:bg-amber-900/40 text-amber-200" onclick={restartMirroring}>
           <RefreshCw class="w-3 h-3 mr-1" />
           <span>{$LL.scrcpy.restart()}</span>
         </Button>
@@ -947,12 +767,14 @@
   </div>
 
   <!-- Screen View & Remote Controls Layout -->
-  <div class="grid grid-cols-1 {showSettings ? 'lg:grid-cols-12' : ''} gap-3 sm:gap-6 items-start">
+  <!-- Landscape (DeX/virtual) breaks out of the app max-w-7xl container on
+       desktop so the stage uses the empty side space. -->
+  <div class="grid grid-cols-1 {showSettings ? 'lg:grid-cols-12' : ''} gap-3 sm:gap-6 items-start {isLandscape && isMirroring ? 'lg:relative lg:left-1/2 lg:-translate-x-1/2 lg:w-[min(96vw,1800px)]' : ''}">
     <!-- Left/Main Stage: Phone Screen Frame -->
-    <div class="{showSettings ? 'lg:col-span-7 xl:col-span-8' : 'w-full'} flex flex-col items-center">
+    <div class="{showSettings ? (isLandscape ? 'lg:col-span-8 xl:col-span-9' : 'lg:col-span-7 xl:col-span-8') : 'w-full'} flex flex-col items-center">
       <div
         bind:this={phoneStageEl}
-        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-3xl' : 'max-w-sm sm:max-w-md'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
+        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-none' : 'max-w-sm sm:max-w-lg'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
       >
         <!-- Phone Speaker & Camera Notch Top Accent -->
         <div class="w-full flex items-center justify-between font-mono text-[10px] text-muted pb-1.5 sm:pb-2 mb-1.5 sm:mb-2 border-b border-border">
@@ -1176,255 +998,31 @@
 
     <!-- Right Column: Stream Customization & Diagnostics Card -->
     {#if showSettings}
-      <div class="lg:col-span-5 xl:col-span-4 space-y-4">
+      <div class="{isLandscape ? 'lg:col-span-4 xl:col-span-3' : 'lg:col-span-5 xl:col-span-4'} space-y-4">
         <!-- 1. Stream Customization Card -->
-        <Card title={$LL.scrcpy.stream.title()} subtitle={$LL.scrcpy.stream.subtitle()}>
-          <div class="space-y-4 font-mono text-xs">
-            <!-- Resolution Selector -->
-            <div>
-              <div class="block text-[11px] font-bold text-muted uppercase tracking-wider mb-1.5">
-                {$LL.scrcpy.stream.resolutionLimit()}
-              </div>
-              <div class="grid grid-cols-2 gap-1.5">
-                {#each resolutionOptions as opt}
-                  <button
-                    type="button"
-                    class="px-2 py-2 rounded-lg border text-left transition-all cursor-pointer {maxSize === opt.value ? 'bg-accent text-accent-text border-accent font-bold shadow-sm' : 'bg-card-sub border-border text-foreground hover:bg-card hover:border-accent/40'}"
-                    onclick={() => {
-                      maxSize = opt.value
-                      onSettingModified()
-                    }}
-                  >
-                    <div class="text-xs font-bold">{opt.label}</div>
-                    <div class="text-[10px] opacity-75">{opt.desc}</div>
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <!-- Bitrate Selector & Custom Input -->
-            <div>
-              <div class="flex items-center justify-between mb-1.5">
-                <span class="text-[11px] font-bold text-muted uppercase tracking-wider">
-                  {$LL.scrcpy.stream.bitrate()}
-                </span>
-                <span class="text-[11px] font-mono text-accent font-bold">
-                  {(bitRate / 1000000).toFixed(0)} Mbps
-                </span>
-              </div>
-
-              <!-- Presets Grid -->
-              <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mb-2">
-                {#each bitrateOptions as b}
-                  <button
-                    type="button"
-                    class="py-1.5 px-1 text-center rounded-md border text-xs transition-all cursor-pointer {bitRate === b.value ? 'bg-accent text-accent-text border-accent font-bold shadow-sm' : 'bg-card-sub border-border text-foreground hover:bg-card'}"
-                    onclick={() => {
-                      bitRate = b.value
-                      customBitrateMbps = Math.round(b.value / 1000000)
-                      onSettingModified()
-                    }}
-                  >
-                    {b.label}
-                  </button>
-                {/each}
-              </div>
-
-              <!-- Custom Bitrate Input -->
-              <div class="flex items-center gap-2 p-2 bg-card-sub rounded-lg border border-border">
-                <span class="text-[11px] text-muted whitespace-nowrap font-bold">{$LL.scrcpy.stream.custom()}</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  bind:value={customBitrateMbps}
-                  onchange={() => {
-                    const mbps = Math.max(1, Math.min(100, Number(customBitrateMbps) || 8))
-                    customBitrateMbps = mbps
-                    bitRate = mbps * 1000000
-                    onSettingModified()
-                  }}
-                  class="w-20 px-2 py-1 bg-card border border-border rounded text-xs text-foreground font-mono focus:outline-none focus:border-accent"
-                  placeholder="Mbps"
-                />
-                <span class="text-xs text-muted font-mono">Mbps</span>
-                <button
-                  type="button"
-                  class="ml-auto px-2.5 py-1 text-[11px] bg-accent text-accent-text font-bold rounded border border-accent hover:opacity-90 transition-opacity cursor-pointer"
-                  onclick={() => {
-                    const mbps = Math.max(1, Math.min(100, Number(customBitrateMbps) || 8))
-                    customBitrateMbps = mbps
-                    bitRate = mbps * 1000000
-                    onSettingModified()
-                  }}
-                >
-                  {$LL.scrcpy.stream.apply()}
-                </button>
-              </div>
-            </div>
-
-            <!-- Framerate & Display Selectors -->
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <div class="block text-[11px] font-bold text-muted uppercase tracking-wider mb-1.5">
-                  {$LL.scrcpy.stream.targetFps()}
-                </div>
-                <div class="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    class="py-1.5 text-center rounded border cursor-pointer {maxFps === 30 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
-                    onclick={() => {
-                      maxFps = 30
-                      onSettingModified()
-                    }}
-                  >
-                    30 FPS
-                  </button>
-                  <button
-                    type="button"
-                    class="py-1.5 text-center rounded border cursor-pointer {maxFps === 60 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
-                    onclick={() => {
-                      maxFps = 60
-                      onSettingModified()
-                    }}
-                  >
-                    60 FPS
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div class="block text-[11px] font-bold text-muted uppercase tracking-wider mb-1.5">
-                  {$LL.scrcpy.stream.targetDisplay()}
-                </div>
-                <div class="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    class="py-1.5 text-center rounded border cursor-pointer {displayId === 0 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
-                    onclick={() => {
-                      displayId = 0
-                      onSettingModified()
-                    }}
-                  >
-                    {$LL.scrcpy.stream.mainDisplay()}
-                  </button>
-                  <button
-                    type="button"
-                    class="py-1.5 text-center rounded border cursor-pointer {displayId === 1 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
-                    onclick={() => {
-                      displayId = 1
-                      onSettingModified()
-                    }}
-                  >
-                    {$LL.scrcpy.stream.coverDisplay()}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Device Behavior Checkboxes -->
-            <div class="pt-2 border-t border-border/80 space-y-2">
-              <label class="flex items-center gap-2.5 cursor-pointer select-none">
-                {#if themeStore.useSakugaControls()}
-                  <SakugaCheckbox bind:checked={turnScreenOff} onchange={onSettingModified} />
-                {:else}
-                <input
-                  type="checkbox"
-                  bind:checked={turnScreenOff}
-                  onchange={onSettingModified}
-                  class="rounded border-border text-accent focus:ring-accent bg-card-sub w-4 h-4 cursor-pointer"
-                />
-                {/if}
-                <span class="text-xs text-foreground">{$LL.scrcpy.stream.turnScreenOff()}</span>
-              </label>
-
-              <label class="flex items-center gap-2.5 cursor-pointer select-none">
-                {#if themeStore.useSakugaControls()}
-                  <SakugaCheckbox bind:checked={stayAwake} onchange={onSettingModified} />
-                {:else}
-                <input
-                  type="checkbox"
-                  bind:checked={stayAwake}
-                  onchange={onSettingModified}
-                  class="rounded border-border text-accent focus:ring-accent bg-card-sub w-4 h-4 cursor-pointer"
-                />
-                {/if}
-                <span class="text-xs text-foreground">{$LL.scrcpy.stream.stayAwake()}</span>
-              </label>
-            </div>
-          </div>
-        </Card>
+        <ScrcpySettingsCard
+          bind:maxSize
+          bind:bitRate
+          bind:customBitrateMbps
+          bind:maxFps
+          bind:displayId
+          bind:turnScreenOff
+          bind:stayAwake
+          {onSettingModified}
+        />
 
         <!-- 2. Real-Time Diagnostics Card -->
-        <Card title={$LL.scrcpy.diagnostics.title()} subtitle={$LL.scrcpy.diagnostics.subtitle()}>
-          <div class="space-y-3 font-mono text-xs">
-            <!-- Digital FPS Gauge -->
-            <div class="p-3 bg-card-sub rounded-xl border border-border flex items-center justify-between">
-              <div>
-                <span class="text-[10px] text-muted uppercase font-bold tracking-wider">{$LL.scrcpy.diagnostics.liveRefreshRate()}</span>
-                <div class="flex items-baseline gap-1 mt-0.5">
-                  <span class="text-2xl font-bold {fps >= 50 ? 'text-emerald-400' : fps >= 25 ? 'text-amber-400' : isMirroring ? 'text-emerald-400/80' : 'text-muted'}">
-                    {fps > 0 ? fps : (isMirroring ? $LL.scrcpy.diagnostics.idle() : '0')}
-                  </span>
-                  <span class="text-xs text-muted">{fps > 0 ? 'FPS' : (isMirroring ? $LL.scrcpy.diagnostics.standby() : 'FPS')}</span>
-                </div>
-              </div>
-
-              <div class="text-right">
-                <Badge variant={streamEngine === 'webcodecs' ? 'success' : streamEngine === 'mjpeg' ? 'warning' : 'default'}>
-                  {#if streamEngine === 'webcodecs'}
-                    WEBCODECS H.264
-                  {:else if streamEngine === 'mjpeg'}
-                    MJPEG FALLBACK
-                  {:else}
-                    IDLE
-                  {/if}
-                </Badge>
-                <div class="text-[10px] text-muted mt-1">
-                  {totalFrames > 0 ? $LL.scrcpy.diagnostics.framesDecoded({ frames: totalFrames.toLocaleString() }) : $LL.scrcpy.diagnostics.noFrames()}
-                </div>
-              </div>
-            </div>
-
-            <!-- Detailed Grid Readouts -->
-            <div class="grid grid-cols-2 gap-2 text-[11px]">
-              <div class="p-2.5 bg-card-sub rounded-lg border border-border col-span-2">
-                <div class="text-muted text-[10px] uppercase">{$LL.scrcpy.diagnostics.activeEncoder()}</div>
-                <div class="font-bold text-foreground mt-0.5 truncate text-[11px]" title={hardwareEncoderName}>
-                  {hardwareEncoderName || $LL.scrcpy.diagnostics.detecting()}
-                </div>
-              </div>
-
-              <div class="p-2.5 bg-card-sub rounded-lg border border-border">
-                <div class="text-muted text-[10px] uppercase">{$LL.scrcpy.diagnostics.displayOutput()}</div>
-                <div class="font-bold text-foreground mt-0.5">
-                  {isMirroring ? `${detectedWidth} × ${detectedHeight}` : '—'}
-                </div>
-              </div>
-
-              <div class="p-2.5 bg-card-sub rounded-lg border border-border">
-                <div class="text-muted text-[10px] uppercase">{$LL.scrcpy.diagnostics.codecProfile()}</div>
-                <div class="font-bold text-foreground mt-0.5 truncate" title={codecName}>
-                  {codecName || 'avc1.640033'}
-                </div>
-              </div>
-
-              <div class="p-2.5 bg-card-sub rounded-lg border border-border">
-                <div class="text-muted text-[10px] uppercase">{$LL.scrcpy.diagnostics.encoderBitrate()}</div>
-                <div class="font-bold text-foreground mt-0.5">
-                  {(bitRate / 1000000).toFixed(0)} Mbps
-                </div>
-              </div>
-
-              <div class="p-2.5 bg-card-sub rounded-lg border border-border">
-                <div class="text-muted text-[10px] uppercase">{$LL.scrcpy.diagnostics.pipelineLatency()}</div>
-                <div class="font-bold text-emerald-400 mt-0.5">
-                  {isMirroring ? '< 15 ms' : '—'}
-                </div>
-              </div>
-            </div>
-          </div>
-        </Card>
+        <ScrcpyDiagnosticsCard
+          {fps}
+          {isMirroring}
+          {streamEngine}
+          {totalFrames}
+          {hardwareEncoderName}
+          {detectedWidth}
+          {detectedHeight}
+          {codecName}
+          {bitRate}
+        />
 
         <!-- 3. Direct Text Injection & Quick URL Bar -->
         <Card title={$LL.scrcpy.injection.title()} subtitle={$LL.scrcpy.injection.subtitle()}>

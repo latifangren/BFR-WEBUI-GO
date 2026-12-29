@@ -76,6 +76,43 @@ export async function request<T>(endpoint: string, options: RequestInit = {}): P
   return (await response.text()) as unknown as T
 }
 
+export async function requestBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
+  const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
+
+  const response = await fetch(url, {
+    ...options,
+    credentials: 'include', // essential for cookie auth on Android daemon
+  })
+
+  if (!response.ok) {
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bfr:unauthorized'))
+    }
+
+    let errorData: unknown
+    try {
+      errorData = await response.json()
+    } catch {
+      errorData = await response.text()
+    }
+    const message =
+      typeof errorData === 'object' && errorData !== null && 'error' in errorData
+        ? String((errorData as { error: unknown }).error)
+        : typeof errorData === 'object' && errorData !== null && 'message' in errorData
+          ? String((errorData as { message: unknown }).message)
+          : `HTTP ${response.status}: ${response.statusText}`
+
+    throw new ApiError(message, response.status, errorData)
+  }
+
+  return response.blob()
+}
+
+export function createEventSource(endpoint: string, init?: EventSourceInit): EventSource {
+  const url = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
+  return new EventSource(url, { withCredentials: true, ...init })
+}
+
 export const api = {
   get: <T>(endpoint: string, options?: RequestInit) =>
     request<T>(endpoint, { ...options, method: 'GET' }),
@@ -87,4 +124,7 @@ export const api = {
     }),
   delete: <T>(endpoint: string, options?: RequestInit) =>
     request<T>(endpoint, { ...options, method: 'DELETE' }),
+  blob: (endpoint: string, options?: RequestInit) =>
+    requestBlob(endpoint, { ...options, method: 'GET' }),
+  eventSource: (endpoint: string, init?: EventSourceInit) => createEventSource(endpoint, init),
 }

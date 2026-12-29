@@ -1,3 +1,5 @@
+//go:build !nomodem
+
 package shannon
 
 // Shannon 5G NR and EN-DC (Dual Connectivity) protobuf wire types and data structures.

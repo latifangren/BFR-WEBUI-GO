@@ -12,6 +12,7 @@
   import Card from '../../ui/Card.svelte'
   import Button from '../../ui/Button.svelte'
   import Input from '../../ui/Input.svelte'
+  import { api } from '../../../api/client'
   import { themeStore } from '../../../stores/theme.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
   import SakugaCheckbox from '../../ui/SakugaCheckbox.svelte'
@@ -34,7 +35,7 @@
 
   function connectLogs() {
     if (eventSource) return
-    eventSource = new EventSource('/api/proxy/logs')
+    eventSource = api.eventSource('/api/proxy/logs')
     eventSource.onmessage = (event) => {
       if (!isStreaming) return
       const text = event.data?.trim()

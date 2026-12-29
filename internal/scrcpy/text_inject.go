@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -30,7 +29,7 @@ func injectText(text string) {
 	}
 	if isPrintableASCII(text) {
 		for _, cmd := range inputTextCommands(text) {
-			_ = exec.Command(config.SUBin, "-c", cmd).Run()
+			_, _ = config.ExecSuTimeout(3*time.Second, cmd)
 		}
 		return
 	}
@@ -90,8 +89,8 @@ func findTextInjectDex() string {
 	return ""
 }
 
-// textInjectCommands builds the setup, copy, and run commands for the
-// text_inject.dex helper, mirroring execBandManager's staging pattern.
+// textInjectCommand builds a single shell command that stages and executes the
+// text_inject.dex helper as UID 2000 (shell).
 //
 // The helper must run as UID 2000 (shell), not as root: it claims the
 // com.android.shell package to ClipboardService, and Android rejects that
@@ -101,33 +100,29 @@ func findTextInjectDex() string {
 // owns that package and holds the input-injection permission. The staging
 // directory is separate from band_manager's radiotmp so the two helpers
 // never fight over ownership.
-func textInjectCommands(srcDex, encoded string) (setupCmd, copyCmd, runCmd string) {
+func textInjectCommand(srcDex, encoded string) string {
 	tmpDir := "/data/local/tmp/textinjecttmp"
+	dalvikDir := filepath.Join(tmpDir, "dalvik-cache")
+	arm64Dir := filepath.Join(dalvikDir, "arm64")
 	targetDex := filepath.Join(tmpDir, "text_inject.dex")
-	setupCmd = fmt.Sprintf("mkdir -p %q/dalvik-cache/arm64 && chown -R 2000:2000 %q && chmod -R 777 %q", tmpDir, tmpDir, tmpDir)
-	copyCmd = fmt.Sprintf("cp -f %q %q && chown 2000:2000 %q && chmod 444 %q", srcDex, targetDex, targetDex, targetDex)
-	runCmd = fmt.Sprintf(
-		"su 2000 -c 'ANDROID_DATA=%s CLASSPATH=%s app_process / org.bfr.textinject.TextInject %s'",
+
+	return fmt.Sprintf(
+		"mkdir -p %q && chown -R 2000:2000 %q && chmod 755 %q %q %q && cp -f %q %q && chown 2000:2000 %q && chmod 444 %q && su 2000 -c 'ANDROID_DATA=%s CLASSPATH=%s app_process / org.bfr.textinject.TextInject %s'",
+		arm64Dir, tmpDir, tmpDir, dalvikDir, arm64Dir,
+		srcDex, targetDex, targetDex, targetDex,
 		tmpDir, targetDex, encoded,
 	)
-	return setupCmd, copyCmd, runCmd
 }
 
 func injectUnicodeText(text string) error {
-	dex := findTextInjectDex()
-	if dex == "" {
+	srcDex := findTextInjectDex()
+	if srcDex == "" {
 		return fmt.Errorf("text_inject.dex not found")
 	}
-	// Base64 keeps the payload shell-safe regardless of its content.
+
 	encoded := base64.StdEncoding.EncodeToString([]byte(text))
-	setupCmd, copyCmd, runCmd := textInjectCommands(dex, encoded)
-	if out, err := config.ExecSuTimeout(2*time.Second, setupCmd); err != nil {
-		return fmt.Errorf("prepare text_inject staging dir: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	if out, err := config.ExecSuTimeout(2*time.Second, copyCmd); err != nil {
-		return fmt.Errorf("stage text_inject.dex: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	out, err := config.ExecSuTimeout(5*time.Second, runCmd)
+	cmd := textInjectCommand(srcDex, encoded)
+	out, err := config.ExecSuTimeout(7*time.Second, cmd)
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

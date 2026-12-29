@@ -114,9 +114,7 @@
 
   async function exportBackup() {
     try {
-      const res = await fetch('/api/backup/export', { credentials: 'include' })
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`)
-      const blob = await res.blob()
+      const blob = await api.blob('/api/backup/export')
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url

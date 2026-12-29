@@ -53,6 +53,7 @@ func newManager() *Manager {
 	m.loadConfig()
 	m.mu.Lock()
 	m.autoScanLocked()
+	m.syncChargingStateLocked()
 	m.mu.Unlock()
 	return m
 }
@@ -240,6 +241,43 @@ func (m *Manager) applySwitchLocked(disable bool) bool {
 	return true
 }
 
+// isSwitchDisabledLocked inspects the active profile's discriminating sysfs
+// nodes (where OnValue != OffValue) and reports whether hardware charging is
+// currently latched OFF. It returns (false, false) when the state cannot be
+// read or the active profile uses percentage limits.
+func (m *Manager) isSwitchDisabledLocked() (disabled bool, known bool) {
+	if m.activeProfile == nil || m.activeProfile.IsPercentageLimit || len(m.activeProfile.Nodes) == 0 {
+		return false, false
+	}
+	for _, node := range m.activeProfile.Nodes {
+		if node.OnValue == node.OffValue {
+			continue
+		}
+		val, err := readSysfs(node.Path)
+		if err != nil {
+			continue
+		}
+		known = true
+		if val == node.OffValue {
+			disabled = true
+		}
+	}
+	return disabled, known
+}
+
+// syncChargingStateLocked aligns the in-memory chargingDisabled flag with the
+// actual kernel sysfs state so latched switches (e.g. Samsung batt_slate_mode)
+// are recognized across daemon restarts.
+func (m *Manager) syncChargingStateLocked() {
+	hwDisabled, known := m.isSwitchDisabledLocked()
+	if known && hwDisabled != m.chargingDisabled {
+		m.chargingDisabled = hwDisabled
+		if hwDisabled {
+			m.logLocked(fmt.Sprintf("Synced charging state from hardware: limited (%s)", m.activeProfile.Name))
+		}
+	}
+}
+
 // setChargingStateLocked sets the internal charging disabled flag and updates hardware nodes.
 func (m *Manager) setChargingStateLocked(disable bool) {
 	if m.activeProfile == nil {
@@ -271,7 +309,8 @@ func (m *Manager) setChargingStateLocked(disable bool) {
 func (m *Manager) evaluateLocked() {
 	// When limiter is disabled, ensure hardware charging is normal
 	if !m.config.Enabled {
-		if m.chargingDisabled {
+		hwDisabled, known := m.isSwitchDisabledLocked()
+		if m.chargingDisabled || (known && hwDisabled) {
 			m.setChargingStateLocked(false)
 			m.logLocked("Limiter disabled: Charge state restored to normal (enabled)")
 		}
@@ -304,7 +343,8 @@ func (m *Manager) evaluateLocked() {
 			m.setChargingStateLocked(true)
 		}
 	} else if level <= m.config.StartPercent {
-		if m.chargingDisabled {
+		hwDisabled, known := m.isSwitchDisabledLocked()
+		if m.chargingDisabled || (known && hwDisabled) {
 			m.logLocked(fmt.Sprintf("Battery level (%d%%) <= start limit (%d%%). Resuming charge.", level, m.config.StartPercent))
 			m.setChargingStateLocked(false)
 		}
@@ -408,6 +448,7 @@ func (m *Manager) UpdateConfig(cfg Config) StatusResponse {
 	m.config = cfg
 	m.saveConfigLocked()
 	m.autoScanLocked()
+	m.syncChargingStateLocked()
 	m.evaluateLocked()
 
 	return m.getStatusLocked()
