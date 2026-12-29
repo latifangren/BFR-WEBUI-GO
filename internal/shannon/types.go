@@ -1,3 +1,5 @@
+//go:build !nomodem
+
 package shannon
 
 // DeviceStatus represents hardware and driver capability for Shannon modem on Google Tensor.

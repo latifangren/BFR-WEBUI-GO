@@ -1,3 +1,5 @@
+//go:build !nomodem
+
 package efs
 
 // NVDataType represents the semantic encoding of a stored NV item value.

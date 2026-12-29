@@ -1,3 +1,5 @@
+//go:build !nomodem
+
 package shannon
 
 // Shannon LTE CA protobuf wire types and data structures
