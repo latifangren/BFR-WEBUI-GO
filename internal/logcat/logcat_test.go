@@ -1,4 +1,4 @@
-package handlers
+package logcat
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestLogcatStreamCmd_StreamsLongLineAndReaps(t *testing.T) {
+func TestStreamCmd_StreamsLongLineAndReaps(t *testing.T) {
 	longLine := strings.Repeat("A", 100*1024) // > 64KB default scanner limit, < 256KB max
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -22,12 +22,12 @@ func TestLogcatStreamCmd_StreamsLongLineAndReaps(t *testing.T) {
 	}
 
 	var got []string
-	err = streamCmd(cancel, cmd, stdout, func(msg string) error {
+	err = StreamCmd(cancel, cmd, stdout, func(msg string) error {
 		got = append(got, msg)
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("streamCmd returned unexpected error: %v", err)
+		t.Fatalf("StreamCmd returned unexpected error: %v", err)
 	}
 	if len(got) != 1 || got[0] != longLine+"\n" {
 		t.Fatalf("expected 1 line of length %d, got %d lines (first len=%d)", len(longLine)+1, len(got), len(got[0]))
@@ -37,7 +37,7 @@ func TestLogcatStreamCmd_StreamsLongLineAndReaps(t *testing.T) {
 	}
 }
 
-func TestLogcatStreamCmd_KillsAndReapsOnWriteError(t *testing.T) {
+func TestStreamCmd_KillsAndReapsOnWriteError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", "echo first; sleep 30")
@@ -50,11 +50,11 @@ func TestLogcatStreamCmd_KillsAndReapsOnWriteError(t *testing.T) {
 	}
 
 	writeErr := errors.New("ws closed")
-	err = streamCmd(cancel, cmd, stdout, func(msg string) error {
+	err = StreamCmd(cancel, cmd, stdout, func(msg string) error {
 		return writeErr
 	})
 	if err != nil {
-		t.Fatalf("streamCmd returned unexpected scanner error: %v", err)
+		t.Fatalf("StreamCmd returned unexpected scanner error: %v", err)
 	}
 	if ctx.Err() == nil {
 		t.Fatalf("expected context to be canceled on early return")
