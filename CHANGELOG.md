@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.3.1] - Unreleased
+## [1.3.1] - 2026-12-29
 ### Fixed
 - **Scrcpy Unicode Keyboard Input**: PC keyboard capture now types non-ASCII text correctly. Android's shell `input text` command is ASCII-only and silently dropped composed characters, so IME input such as Vietnamese Telex looked like it deleted text (the IME's Backspace landed, the composed character did not). Non-ASCII text now goes through a small `text_inject.dex` helper run as the shell UID (KeyCharacterMap events with clipboard-paste fallback, previous clipboard restored; running it as root made Android reject its `com.android.shell` clipboard claim, which would have broken paste for unmapped diacritics), ASCII keeps the fast path, and apostrophes/`&`/other punctuation are no longer stripped from typed text. Keyboard capture also ignores in-progress IME composition events.
 - **Scrcpy Touch Mapping**: Clicks are now mapped into physical display coordinates instead of stream-frame coordinates. With a resolution limit below native (e.g. 720p on a 1080x2400 phone), landscape touches landed compressed toward the top-left because the 1280x576 stream space was injected raw into the 2400x1080 display; portrait only looked correct while the stream happened to be native-sized.
