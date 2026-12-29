@@ -74,15 +74,15 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 
 ## Phase 3 — Backend Go Modularization (Largest Hotspots)
 
-- [ ] **3.1 `internal/proxy/` (4,727 lines / 12 files)**
-  - Split `installer.go` (916) into fetch / verify / extract.
-  - Split `firewall.go` (739) into rule builder / tproxy / cleanup.
-  - Split `service.go` (725) into lifecycle / status / log tail.
-  - Centralize root command execution and argument/path validation helpers.
-- [ ] **3.2 `internal/handlers/` (7,634 lines / 46 files)**
-  - Split `efs_handler.go` (715) into files / nv / backup / mbn handlers.
-  - Split `proxy_handler.go` (542) into config / service / logs / catalog handlers.
-  - Consider splitting `shannon_ca_handler.go` (492) and `file_handler.go` (470) when next modified.
+- [x] **3.1 `internal/proxy/` (4,727 lines / 12 files)** *(pure structural split)*
+  - Split `installer.go` (916) → `installer.go` (480), `installer_resolve.go` (264), `installer_extract.go` (193).
+  - Split `firewall.go` (739) → `firewall.go` (298), `firewall_rules.go` (448).
+  - Split `service.go` (725) → `service.go` (320), `service_config.go` (415).
+  - Note: existing `runPrivilegedCmd` & `shellQuote` remain reused in `service.go`; further helper consolidation optional.
+- [x] **3.2 `internal/handlers/` (7,634 lines / 46 files)** *(pure structural split)*
+  - Split `efs_handler.go` (715) → `efs_handler.go` (149), `efs_handler_files.go` (407), `efs_handler_backup.go` (179) — all tagged `//go:build !nomodem`.
+  - Split `proxy_handler.go` (542) → `proxy_handler.go` (193), `proxy_handler_cores.go` (116), `proxy_handler_config.go` (249).
+  - Optional later: `shannon_ca_handler.go` (492) and `file_handler.go` (470) when next modified.
 - [ ] **3.3 Large single-file packages (opportunistic)**
   - `internal/qos/qos.go` (509) → `config.go`, `tc.go`, `iptables.go`
   - `internal/tunnel/tunnel.go` (489) → `config.go`, `manager.go`, `providers.go`
@@ -93,11 +93,11 @@ This document tracks safety guardrails, architectural layering fixes, and modula
   - `internal/modem/netmonster_parser.go` (867), `internal/modem/modem.go` (626), `internal/modem/qrtr_bands.go` (601)
   - `internal/shannon/nr_proto.go` (851), `internal/shannon/shannon_linux.go` (741)
   - Goal: separate transport/codec/command runners from operations and parsers.
-- [ ] **Phase 3 Verification Gate**
-  - [ ] `go vet ./...`
-  - [ ] `go test -race ./...` (or targeted packages per PR)
-  - [ ] `go build -tags nomodem -o /dev/null .`
-  - [ ] Android ARM64 NDK (`CGO_ENABLED=1`) build
+- [x] **Phase 3 Verification Gate (3.1–3.2)**
+  - [x] `go vet ./...` & `go vet -tags nomodem ./internal/handlers/...`
+  - [x] `go test -race ./internal/proxy/... ./internal/handlers/...` (93 passed in 2 packages)
+  - [x] `go build -tags nomodem -o /dev/null .`
+  - [x] Android ARM64 NDK (`CGO_ENABLED=1`) build (`19.2M`)
 
 ---
 
@@ -135,4 +135,5 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 |---|---|---|---|
 | 2026-12-29 | Plan created from read-only audit | *(uncommitted)* | Baseline `release/1.3.2` at `2e19660` |
 | 2026-12-29 | Phase 1 (1.1–1.6) completed & host/NDK verified | `7ff2a46`, `f55ce18` | `go vet ./...`, `-race` 195 passed (6 pkgs), `-tags nomodem`, Android ARM64 NDK `19.2M` all green; device deploy `ca0a2304...` PID `8310`, owner confirmed Logcat/QoS/Proxy OK (Tunnel not tested live: no binaries) |
-| 2026-12-29 | Phase 2 (2.1–2.3) completed & verified | *(uncommitted)* | `internal/logcat/` extracted, 42 vendor files aligned to `!nomodem` (`ZERO_VENDOR_PKG_SYMBOLS`), 5 direct `fetch`/`EventSource` centralized; `go vet`, `-race`, `-tags nomodem`, `npm run check && build` all green |
+| 2026-12-29 | Phase 2 (2.1–2.3) completed & verified | `691c22f`, `6cc734a`, `8f96de6`, `bd4b2c3` | `internal/logcat/` extracted, 42 vendor files aligned to `!nomodem` (`ZERO_VENDOR_PKG_SYMBOLS`), 5 direct `fetch`/`EventSource` centralized; deployed `1404be2f...` PID `11769` |
+| 2026-12-29 | Phase 3 (3.1–3.2) structural split completed & verified | *(uncommitted)* | Split `installer.go`, `firewall.go`, `service.go`, `efs_handler.go` (`!nomodem`), `proxy_handler.go` into 13 focused files; `go vet`, `-race` (93 passed), `-tags nomodem`, Android ARM64 NDK `19.2M` all green |
