@@ -2,15 +2,15 @@ package kernel
 
 // CPUCluster represents a group of CPU cores managed by a single cpufreq policy.
 type CPUCluster struct {
-	PolicyID     int      `json:"policy_id"`
-	Cores        string   `json:"cores"` // e.g. "0-3" or "0 1 2 3"
-	Label        string   `json:"label"` // e.g. "Little (Efficiency)", "Big (Performance)", "Prime"
-	Governor     string   `json:"governor"`
-	AvailGovs    []string `json:"available_governors"`
-	MinFreq      int64    `json:"min_freq"` // in kHz
-	MaxFreq      int64    `json:"max_freq"` // in kHz
-	CurFreq      int64    `json:"cur_freq"` // in kHz
-	AvailFreqs   []int64  `json:"available_frequencies"`
+	PolicyID   int      `json:"policy_id"`
+	Cores      string   `json:"cores"` // e.g. "0-3" or "0 1 2 3"
+	Label      string   `json:"label"` // e.g. "Little (Efficiency)", "Big (Performance)", "Prime"
+	Governor   string   `json:"governor"`
+	AvailGovs  []string `json:"available_governors"`
+	MinFreq    int64    `json:"min_freq"` // in kHz
+	MaxFreq    int64    `json:"max_freq"` // in kHz
+	CurFreq    int64    `json:"cur_freq"` // in kHz
+	AvailFreqs []int64  `json:"available_frequencies"`
 }
 
 // VMConfig represents kernel virtual memory and sysctl tuning values.
