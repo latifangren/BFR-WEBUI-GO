@@ -954,7 +954,9 @@
   </div>
 
   <!-- Screen View & Remote Controls Layout -->
-  <div class="grid grid-cols-1 {showSettings ? 'lg:grid-cols-12' : ''} gap-3 sm:gap-6 items-start">
+  <!-- Landscape (DeX/virtual) breaks out of the app max-w-7xl container on
+       desktop so the stage uses the empty side space. -->
+  <div class="grid grid-cols-1 {showSettings ? 'lg:grid-cols-12' : ''} gap-3 sm:gap-6 items-start {isLandscape && isMirroring ? 'lg:relative lg:left-1/2 lg:-translate-x-1/2 lg:w-[min(96vw,1800px)]' : ''}">
     <!-- Left/Main Stage: Phone Screen Frame -->
     <div class="{showSettings ? (isLandscape ? 'lg:col-span-8 xl:col-span-9' : 'lg:col-span-7 xl:col-span-8') : 'w-full'} flex flex-col items-center">
       <div
