@@ -273,9 +273,11 @@ func (h *Hub) startServerProcess(jarPath string, cfg ScrcpyConfig) error {
 		bitRate = 8000000
 	}
 
+	// The server parses --display-id= to choose which display to mirror;
+	// without it the Main/Cover selector in the UI had no effect.
 	cmdStr := fmt.Sprintf(
-		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d",
-		jarPath, maxSize, bitRate, cfg.MaxFps,
+		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d --display-id=%d",
+		jarPath, maxSize, bitRate, cfg.MaxFps, cfg.DisplayID,
 	)
 
 	h.serverCmd = exec.Command(config.SUBin, "-c", cmdStr)

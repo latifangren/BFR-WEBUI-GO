@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.2] - Unreleased
+### Fixed
+- **Scrcpy Display Selector**: The Main/Cover target-display selector now actually reaches the scrcpy server via its `--display-id=` argument. Previously `display_id` was parsed and stored but never passed to the server process, so the mirror always showed display 0 regardless of the selection (noticed on a folded Z Flip3, where Samsung renders the cover-screen UI on the main display).
+
 ## [1.3.1] - 2026-12-29
 ### Fixed
 - **Scrcpy Unicode Keyboard Input**: PC keyboard capture now types non-ASCII text correctly. Android's shell `input text` command is ASCII-only and silently dropped composed characters, so IME input such as Vietnamese Telex looked like it deleted text (the IME's Backspace landed, the composed character did not). Non-ASCII text now goes through a small `text_inject.dex` helper run as the shell UID (KeyCharacterMap events with clipboard-paste fallback, previous clipboard restored; running it as root made Android reject its `com.android.shell` clipboard claim, which would have broken paste for unmapped diacritics), ASCII keeps the fast path, and apostrophes/`&`/other punctuation are no longer stripped from typed text. Keyboard capture also ignores in-progress IME composition events.
