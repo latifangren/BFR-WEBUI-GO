@@ -280,7 +280,7 @@ func (h *Hub) startServerProcess(jarPath string, cfg ScrcpyConfig) error {
 	// physical main display is off and renders nothing.
 	displayArg := fmt.Sprintf("--display-id=%d", cfg.DisplayID)
 	if cfg.DisplayID == 2 {
-		displayArg = "--new-display=1080x2640/320"
+		displayArg = "--new-display=1080x2640/240"
 	}
 	cmdStr := fmt.Sprintf(
 		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d %s",
