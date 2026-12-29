@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scrcpy Cover Display Geometry**: Detected frame dimensions now always sync from metadata and decoded frames. Metadata presets the canvas to the video size, so the first frame matched the canvas and the 1080x2400 defaults stuck — on a 512x260 cover display the stage stayed portrait with the cover UI in a middle band, and touch mapping swapped axes (a center tap landed at quarter-x, bottom-y).
 
 - **Scrcpy Virtual Display**: New Virtual target display creates an own-content 1920x1080 (DeX landscape) virtual display on the phone and launches the launcher there, so a folded foldable (physical main display off, renders nothing) gets a fully usable remote screen. Server support lives in the ScrcpyForAndroid-mod fork (`--new-display=WxH/DPI`); touch and keys inject into the created display.
+- **Turn Screen Off Fixed**: The "Turn off physical screen on stream launch" option sent a custom power command the server jar never handled, so the physical screen stayed on. The rebuilt jar now applies `SurfaceControl.setDisplayPowerMode` to the physical displays, and BFR restores power when the stream stops.
 
 ## [1.3.1] - 2026-12-29
 ### Fixed

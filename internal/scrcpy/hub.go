@@ -310,6 +310,12 @@ func (h *Hub) stopServerProcess() {
 }
 
 func (h *Hub) cleanupLocked() {
+	// Restore physical display power if this session turned it off,
+	// otherwise the phone stays dark after the stream stops.
+	if h.cfg.TurnScreenOff && h.tcpConn != nil {
+		_ = h.SetScreenPower(true)
+		time.Sleep(100 * time.Millisecond)
+	}
 	h.isRunning = false
 	h.lastConfig = nil
 	if h.tcpConn != nil {
