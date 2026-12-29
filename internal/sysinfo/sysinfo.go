@@ -402,13 +402,71 @@ func checkService(name, key string, port int, processNames ...string) ServiceSta
 	}
 }
 
+// checkADBServices reports USB and wireless ADB as separate entries.
+// adbd runs for USB alone, so its mere presence must not mark wireless
+// active: wireless counts only when the TCP port actually accepts a
+// connection. The port comes from service.adb.tcp.port (falling back to
+// persist.adb.tcp.port), defaulting to 5555 for display.
+func checkADBServices() []ServiceStatus {
+	pid, adbdRunning := findPID("adbd")
+	if !adbdRunning {
+		if out, err := exec.Command("pidof", "adbd").Output(); err == nil {
+			fields := strings.Fields(strings.TrimSpace(string(out)))
+			if len(fields) > 0 {
+				if p, errConv := strconv.Atoi(fields[0]); errConv == nil && p > 0 {
+					pid = p
+					adbdRunning = true
+				}
+			}
+		}
+	}
+
+	port := 5555
+	for _, prop := range []string{"service.adb.tcp.port", "persist.adb.tcp.port"} {
+		if v := strings.TrimSpace(runCmdTimeout(2*time.Second, "getprop", prop)); v != "" {
+			if p, err := strconv.Atoi(v); err == nil && p > 0 {
+				port = p
+				break
+			}
+		}
+	}
+
+	wireless := false
+	if adbdRunning {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			wireless = true
+		}
+	}
+
+	usb := ServiceStatus{Name: "ADB (USB)", Key: "adb_usb", Running: adbdRunning, Detail: "Off"}
+	if adbdRunning {
+		usb.Detail = "Running"
+		usb.PID = pid
+		usb.RAM = getProcessMemoryMB(pid)
+		usb.CPU = getProcessCPU(pid)
+	}
+
+	wl := ServiceStatus{Name: "ADB Wireless", Key: "adb_wireless", Running: wireless, Detail: "Off"}
+	if wireless {
+		wl.Detail = fmt.Sprintf("Running (Port %d)", port)
+		wl.PID = pid
+		wl.RAM = getProcessMemoryMB(pid)
+		wl.CPU = getProcessCPU(pid)
+	}
+
+	return []ServiceStatus{usb, wl}
+}
+
 func getActiveServices() []ServiceStatus {
-	return []ServiceStatus{
+	services := []ServiceStatus{
 		checkService("Clash Core", "clash", 9090, "mihomo", "clash"),
 		checkService("SSH Daemon", "ssh", 22, "sshd", "dropbear"),
-		checkService("ADB Wireless", "adb", 5555, "adbd"),
-		checkService("Web UI Server", "webui", 80),
 	}
+	services = append(services, checkADBServices()...)
+	services = append(services, checkService("Web UI Server", "webui", 80))
+	return services
 }
 
 func getSELinux() string {
