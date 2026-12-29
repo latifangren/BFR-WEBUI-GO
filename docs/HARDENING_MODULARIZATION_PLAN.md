@@ -105,15 +105,16 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 
 > Baseline: 37,487 lines in `frontend/src` (excluding `i18n/`).
 
-- [ ] **4.1 Shannon (2,199 lines / 2 files)**
-  - `ShannonCAEditor.svelte` (1,171) & `TabShannon.svelte` (1,028): extract CA/NR editor cards, upload API helper, and types.
-- [ ] **4.2 Overview (`TabOverview.svelte`, 1,074 lines)**
-  - Extract KPI cards, battery/system status card, and network/modem summary card.
-- [ ] **4.3 Appearance (`AppearanceModal.svelte`, 995 lines)**
-  - Split into color presets, wallpaper/blur, and typography/layout sections.
-- [ ] **4.4 Qualcomm (6,961 lines / 13 files)**
-  - Priority: `QualcommEFS.svelte` (951) & `QualcommNV.svelte` (803); extract shared toolbar/dialog/table helpers.
-  - Secondary: `QualcommCapability.svelte` (698), `QualcommIMEI.svelte` (686), `QualcommBands.svelte` (674).
+- [x] **4.1 Shannon (2,199 lines / 2 files)** *(pure modular split)*
+  - `TabShannon.svelte` (1,028 → 400) & `ShannonCAEditor.svelte` (1,161 → 211) + `shannonTypes.ts`, `ShannonBandsCard.svelte`, `ShannonRatModePanel.svelte`, `ShannonVonrDiagPanel.svelte`, `ShannonNREditorCard.svelte`, `ShannonLTEEditorCard.svelte`, `ShannonLTEModals.svelte`.
+- [x] **4.2 Overview (`TabOverview.svelte`, 1,074 lines)** *(pure modular split)*
+  - `TabOverview.svelte` (1,074 → 48) + `overviewUtils.ts`, `OverviewGauges.svelte`, `OverviewShortcuts.svelte`, `OverviewQuickActions.svelte`, `OverviewDeviceSpecs.svelte`, `OverviewCpuModal.svelte`, `OverviewBatteryModal.svelte`, `OverviewNetworkModal.svelte`.
+- [x] **4.3 Appearance (`AppearanceModal.svelte`, 995 lines)** *(pure modular split)*
+  - `AppearanceModal.svelte` (995 → 276) + `appearance/` (`types.ts`, `AppearanceThemeSection.svelte`, `AppearanceLayoutSection.svelte`, `AppearanceNeoTuningSection.svelte`, `AppearanceGlassTuningSection.svelte`, `AppearanceLoginWallpaperSection.svelte`).
+- [x] **4.4 Qualcomm (6,961 lines / 13 files)** *(priority subset completed)*
+  - `QualcommEFS.svelte` (951 → 580) + `qualcommEfsTypes.ts`, `QualcommEFSStatusCard.svelte`, `QualcommEFSTable.svelte` (reusing `EfsEditorModal` & `EfsModals`).
+  - `QualcommNV.svelte` (803 → 382) + `qualcommNvTypes.ts`, `QualcommNVItemList.svelte`, `QualcommNVDetailPanel.svelte`, `QualcommNVModals.svelte`.
+  - Secondary (optional later): `QualcommCapability.svelte` (698), `QualcommIMEI.svelte` (686), `QualcommBands.svelte` (674).
 - [ ] **4.5 Single-file tabs (700–810 lines, prioritized by usage)**
   - `TabNAS.svelte` (807)
   - `TabSamsung.svelte` (795)
@@ -122,10 +123,10 @@ This document tracks safety guardrails, architectural layering fixes, and modula
   - `TabModem.svelte` (713)
 - [ ] **4.6 `TabScrcpy.svelte` (1,095 lines, optional)**
   - Extract header/toolbar and canvas overlay only if UI changes are requested.
-- [ ] **Phase 4 Verification Gate**
-  - [ ] Neo-Brutalist (AMOLED/Light) styles, Sakuga controls, and `$LL.*` keys preserved
-  - [ ] `cd frontend && npm run check && npm run build`
-  - [ ] Visual and interaction check on browser / Galaxy Z Flip 3 per split tab
+- [ ] **Phase 4 Verification Gate (4.1–4.4)**
+  - [x] Neo-Brutalist (AMOLED/Light) styles, Sakuga controls, and `$LL.*` keys preserved
+  - [x] `cd frontend && npm run check && npm run build` (0 errors, 0 warnings)
+  - [ ] Visual and interaction check on browser / Galaxy Z Flip 3 per split tab *(pending deploy)*
 
 ---
 
@@ -136,4 +137,6 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 | 2026-12-29 | Plan created from read-only audit | *(uncommitted)* | Baseline `release/1.3.2` at `2e19660` |
 | 2026-12-29 | Phase 1 (1.1–1.6) completed & host/NDK verified | `7ff2a46`, `f55ce18` | `go vet ./...`, `-race` 195 passed (6 pkgs), `-tags nomodem`, Android ARM64 NDK `19.2M` all green; device deploy `ca0a2304...` PID `8310`, owner confirmed Logcat/QoS/Proxy OK (Tunnel not tested live: no binaries) |
 | 2026-12-29 | Phase 2 (2.1–2.3) completed & verified | `691c22f`, `6cc734a`, `8f96de6`, `bd4b2c3` | `internal/logcat/` extracted, 42 vendor files aligned to `!nomodem` (`ZERO_VENDOR_PKG_SYMBOLS`), 5 direct `fetch`/`EventSource` centralized; deployed `1404be2f...` PID `11769` |
-| 2026-12-29 | Phase 3 (3.1–3.2) structural split completed & verified | *(uncommitted)* | Split `installer.go`, `firewall.go`, `service.go`, `efs_handler.go` (`!nomodem`), `proxy_handler.go` into 13 focused files; `go vet`, `-race` (93 passed), `-tags nomodem`, Android ARM64 NDK `19.2M` all green |
+| 2026-12-29 | Phase 3 (3.1–3.2) structural split completed & verified | `abf5479`, `119092d`, `4a0a8db` | Split `installer.go`, `firewall.go`, `service.go`, `efs_handler.go` (`!nomodem`), `proxy_handler.go` into 13 focused files; `go vet`, `-race` (93 passed), `-tags nomodem`, Android ARM64 NDK `19.2M` all green |
+| 2026-12-30 | Phase 4.1–4.3 frontend split completed & verified | *(uncommitted)* | Split `TabShannon`, `ShannonCAEditor`, `TabOverview`, `AppearanceModal`; `npm run check && npm run build` green (`0 errors, 0 warnings`, 4185 modules), zero direct `fetch`/`EventSource` |
+| 2026-12-30 | Phase 4.4 priority (`QualcommEFS`, `QualcommNV`) split completed & verified | *(uncommitted)* | Split into 9 focused files (reusing `EfsEditorModal`/`EfsModals`); `npm run check && npm run build` + `-tags nomodem` build green; browser check pending |
