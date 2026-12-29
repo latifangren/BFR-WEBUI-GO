@@ -50,6 +50,7 @@ func registerServiceRoutes(rc *routeContext) {
 
 	// Remote Screen Scrcpy WS
 	rc.mux.HandleFunc("/api/scrcpy/ws", rc.scrcpyH.HandleWS)
+	rc.mux.HandleFunc("/api/scrcpy/tasks", rc.wrap(rc.scrcpyH.HandleTasks, true))
 
 	// Terminal WS (WS connection does auth verification inside handle method)
 	rc.mux.HandleFunc("/api/terminal/ws", rc.termH.HandleWS)

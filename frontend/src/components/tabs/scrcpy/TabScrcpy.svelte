@@ -36,6 +36,7 @@
   import { themeStore } from '../../../stores/theme.svelte'
   import SakugaCheckbox from '../../ui/SakugaCheckbox.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
+  import { request } from '../../../api/client'
 
   // --- Runtime Streaming & Device State ---
   let isMirroring = $state(false)
@@ -62,6 +63,28 @@
   let customBitrateMbps = $state(8)
   let maxFps = $state(60) // 30 FPS vs 60 FPS
   let displayId = $state(0) // Main (0) vs Cover (1) vs Virtual (2, own-content display)
+
+  // Virtual-display task switcher: Samsung Recents is bound to the physical
+  // display, so on Virtual the Recents button opens this BFR panel instead.
+  type VirtualTask = { rootTaskId: number; taskId: number; displayId: number; package: string; component: string; visible: boolean }
+  let showTasks = $state(false)
+  let virtualTasks = $state<VirtualTask[]>([])
+  async function toggleTasks() {
+    if (showTasks) { showTasks = false; return }
+    try {
+      const res = await request<{ tasks: VirtualTask[] }>('/api/scrcpy/tasks')
+      virtualTasks = res.tasks ?? []
+    } catch { virtualTasks = [] }
+    showTasks = true
+  }
+  async function taskAction(action: 'front' | 'close', task: VirtualTask) {
+    try {
+      await request('/api/scrcpy/tasks', { method: 'POST', body: JSON.stringify({ action, task }) })
+    } catch { /* panel refresh below shows the real state */ }
+    if (action === 'front') { showTasks = false; return }
+    const res = await request<{ tasks: VirtualTask[] }>('/api/scrcpy/tasks').catch(() => ({ tasks: [] as VirtualTask[] }))
+    virtualTasks = res.tasks ?? []
+  }
   let turnScreenOff = $state(false)
   let stayAwake = $state(true)
   let settingsChanged = $state(false)
@@ -1099,7 +1122,7 @@
               variant="outline"
               size="sm"
               disabled={!isMirroring}
-              onclick={() => sendNavKey('recents', 187)}
+              onclick={() => (displayId === 2 ? toggleTasks() : sendNavKey('recents', 187))}
               title={$LL.scrcpy.nav.recentsTitle()}
               class="hover:bg-card-sub py-1.5 sm:py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs"
             >
@@ -1107,6 +1130,22 @@
               <span>{$LL.scrcpy.nav.recents()}</span>
             </Button>
           </div>
+
+          {#if showTasks}
+            <div class="border-2 border-border rounded-lg bg-card-sub p-2 space-y-1.5 font-mono text-xs">
+              {#if virtualTasks.length === 0}
+                <p class="text-muted text-center py-1">No apps on virtual display</p>
+              {/if}
+              {#each virtualTasks as task (task.rootTaskId)}
+                <div class="flex items-center gap-2">
+                  <button class="flex-1 text-left truncate hover:underline {task.visible ? 'font-bold' : ''}" onclick={() => taskAction('front', task)}>
+                    {task.package}{task.visible ? ' ●' : ''}
+                  </button>
+                  <button class="px-2 py-0.5 border border-border rounded hover:bg-red-500/20" title="Close app" onclick={() => taskAction('close', task)}>✕</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
 
           <!-- Extended Quick Hardware Dock -->
           <div class="grid grid-cols-5 gap-1 sm:gap-1.5 font-mono text-xs">
