@@ -956,10 +956,10 @@
   <!-- Screen View & Remote Controls Layout -->
   <div class="grid grid-cols-1 {showSettings ? 'lg:grid-cols-12' : ''} gap-3 sm:gap-6 items-start">
     <!-- Left/Main Stage: Phone Screen Frame -->
-    <div class="{showSettings ? 'lg:col-span-7 xl:col-span-8' : 'w-full'} flex flex-col items-center">
+    <div class="{showSettings ? (isLandscape ? 'lg:col-span-8 xl:col-span-9' : 'lg:col-span-7 xl:col-span-8') : 'w-full'} flex flex-col items-center">
       <div
         bind:this={phoneStageEl}
-        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-3xl' : 'max-w-sm sm:max-w-lg'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
+        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-none' : 'max-w-sm sm:max-w-lg'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
       >
         <!-- Phone Speaker & Camera Notch Top Accent -->
         <div class="w-full flex items-center justify-between font-mono text-[10px] text-muted pb-1.5 sm:pb-2 mb-1.5 sm:mb-2 border-b border-border">
@@ -1183,7 +1183,7 @@
 
     <!-- Right Column: Stream Customization & Diagnostics Card -->
     {#if showSettings}
-      <div class="lg:col-span-5 xl:col-span-4 space-y-4">
+      <div class="{isLandscape ? 'lg:col-span-4 xl:col-span-3' : 'lg:col-span-5 xl:col-span-4'} space-y-4">
         <!-- 1. Stream Customization Card -->
         <Card title={$LL.scrcpy.stream.title()} subtitle={$LL.scrcpy.stream.subtitle()}>
           <div class="space-y-4 font-mono text-xs">
