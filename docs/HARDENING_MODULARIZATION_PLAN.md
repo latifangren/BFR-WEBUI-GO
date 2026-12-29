@@ -1,0 +1,140 @@
+# Hardening & Modularization Plan
+
+> **Status**: Draft (read-only audit baseline)
+> **Target Branch**: `release/1.3.2`
+> **Audit Date**: 2026-12-29
+> **Baseline HEAD**: `2e19660` (`fix(scrcpy): resolve golangci-lint S1033 and SA2001 findings`)
+
+This document tracks safety guardrails, architectural layering fixes, and modularization targets across `BFR-WEBUI-GO`, modeled after the `scrcpy` refactor and hardening pass (`f25de75`, `75e85d7`, `113b400`, `18c93c3`, `2e19660`).
+
+## Guiding Principles
+
+- Fix highest-risk bugs and security guardrails first with minimal, reviewable diffs.
+- Keep verified runtime behaviors intact; never mix unrelated refactoring into bug fixes.
+- Preserve Neo-Brutalist (AMOLED/Light) visuals, Sakuga controls, and `$LL.*` i18n keys on frontend splits.
+- Preserve `dev` vs `release/no-modem` isolation seams (`routes_vendor_modem.go`, `routes_vendor_stub.go`, `features.ts`, `vendor_tabs.ts`).
+- End each phase with targeted verification (`go vet`, `go test -race`, `go build -tags nomodem`, Android ARM64 NDK `CGO_ENABLED=1` build, and `npm run check && npm run build` when touching frontend).
+
+## Baseline Notes (Already Verified Clean)
+
+- `go build -tags nomodem -o /dev/null .` succeeds.
+- `internal/proxy/proxy.go:82-90` and `internal/terminal/terminal.go:146-148` already call `cmd.Wait()`.
+- Frontend has no `{@html` usage and no unpaired `setInterval()` calls without `clearInterval()`.
+- `internal/kernel/vm.go:49` already validates `tcpCongestion` via `isValidIdentifier`.
+- `internal/hotspot/tethering.go:125,137` already wraps `cleanSSID`/`cleanPass` with `escapeSedReplacement` and `shellSingleQuote`.
+
+---
+
+## Phase 1 — Backend Safety Guardrails (P0 & P1)
+
+- [x] **1.1 Fix nanosecond timeout bug in `internal/qos/qos.go`**
+  - Lines `192`, `197`, `281`, `383`, `459`: replace bare integer durations (`5`, `10`) passed to `config.ExecSuTimeout(d time.Duration, ...)` with `5*time.Second` / `10*time.Second`.
+  - Verify `iface` validation alongside existing `net.ParseIP` validation on `client.IP` (`isValidIface` regex `^[a-zA-Z0-9._-]{1,15}$`).
+  - Add unit tests for QoS validation and command building (`TestIsValidIface`, `TestRejectInvalidIface`).
+- [x] **1.2 Close shell injection in `internal/tunnel/tunnel.go`**
+  - Lines `364` (`cfg.TailscaleAuthKey`) and `385` (`cfg.ZeroTierNetworkID`): add strict format/allowlist validation and shell quoting (including `binPath`) before passing to `config.ExecSuTimeout`.
+  - Add unit tests covering valid inputs and injection payloads (`TestValidateTailscaleAuthKey`, `TestValidateZeroTierNetworkID`, `TestShellSingleQuote`, `TestStartTunnelRejectsInvalidInputsBeforeExec`).
+- [x] **1.3 Close governor shell injection in `internal/kernel/cpu.go`**
+  - Lines `151`, `162`, `186`: validate `governor` with `isValidIdentifier(governor)` (matching `internal/kernel/vm.go:49`).
+  - Add unit tests for governor validation (`TestGovernorValidation`).
+- [x] **1.4 Add `cmd.Wait()` reaper & larger scanner buffer in `internal/handlers/logcat_handler.go`**
+  - Lines `66-79`: extracted `startLogcatCmd` & `streamCmd` so `cmd.Wait()` is called on both primary `cmd` and `cmdFallback` paths after `scanner.Scan()` finishes; added `<-done` sync on handler exit.
+  - Bump scanner buffer (`scanner.Buffer(make([]byte, 64*1024), 256*1024)`) so lines >64KB do not terminate the stream.
+  - Add unit tests (`TestLogcatStreamCmd_StreamsLongLineAndReaps`, `TestLogcatStreamCmd_KillsAndReapsOnWriteError`).
+- [x] **1.5 Add `cmd.Wait()` reaper in `internal/tunnel/tunnel.go`**
+  - Added shared `launchProcess` + `reapProcess` with generation tracking (`gen uint64`, `cmdDone chan struct{}`) and `outputWG.Wait()` before `cmd.Wait()`; `StopTunnel()` unlocks before killing and waits up to 2s.
+  - Add unit tests (`TestReaperNaturalExitClearsState`, `TestReaperStopKillsAndReapsCleanly`, `TestReaperStaleGenerationDoesNotClearNewerSession`).
+- [x] **1.6 Minor quoting & edge-case tests**
+  - `internal/proxy/proxy.go:71`: added `tailLogShellCommand` reusing `shellQuote(logFile)` + `TestTailLogShellCommandQuoting`.
+  - `internal/hotspot/tethering.go:125,137`: added `internal/hotspot/tethering_escape_test.go` covering `&`, `\`, `|`, `'`, `"`, including real `sed -i` temp-file check (no production bug found).
+- [x] **Phase 1 Verification Gate**
+  - [x] `go vet ./...`
+  - [x] `go test -race ./internal/qos/... ./internal/tunnel/... ./internal/kernel/... ./internal/proxy/... ./internal/hotspot/... ./internal/handlers/...` (195 passed in 6 packages)
+  - [x] `go build -tags nomodem -o /dev/null .`
+  - [x] Android ARM64 NDK (`CGO_ENABLED=1`) build (`19.2M`)
+  - [x] Smoke test on Galaxy Z Flip 3 (`RRCT700CDBJ`) — Logcat, QoS, and Proxy Logs confirmed OK by owner; Tunnel covered by unit tests only (no external tunnel binaries installed on device).
+
+---
+
+## Phase 2 — Layering & `nomodem` Seam Consistency
+
+- [ ] **2.1 Extract `internal/logcat/` service from `internal/handlers/logcat_handler.go`**
+  - Move `exec.Command` subprocess management and line streaming out of the HTTP/WebSocket handler layer.
+- [ ] **2.2 Align `//go:build !nomodem` tags across vendor packages**
+  - Review `internal/efs/*`, `internal/shannon/*`, and `internal/samsung/samsung.go` (currently `linux || android`, protected today by `routes_vendor_stub.go` not importing them).
+  - Ensure any tag alignment preserves host tests and `go build -tags nomodem`.
+- [ ] **2.3 Centralize direct frontend `fetch()` and `EventSource` calls into API client**
+  - `frontend/src/components/tabs/files/TabFileManager.svelte:222`
+  - `frontend/src/components/tabs/shannon/ShannonCAEditor.svelte:225,420`
+  - `frontend/src/components/tabs/tools/TabTools.svelte:117`
+  - `frontend/src/components/tabs/proxy/ProxyLogs.svelte:37`
+- [ ] **Phase 2 Verification Gate**
+  - [ ] `go test -race ./internal/handlers/... ./internal/logcat/...`
+  - [ ] `go build -tags nomodem -o /dev/null .` + confirm zero vendor strings/symbols in binary
+  - [ ] `cd frontend && npm run check && npm run build`
+
+---
+
+## Phase 3 — Backend Go Modularization (Largest Hotspots)
+
+- [ ] **3.1 `internal/proxy/` (4,727 lines / 12 files)**
+  - Split `installer.go` (916) into fetch / verify / extract.
+  - Split `firewall.go` (739) into rule builder / tproxy / cleanup.
+  - Split `service.go` (725) into lifecycle / status / log tail.
+  - Centralize root command execution and argument/path validation helpers.
+- [ ] **3.2 `internal/handlers/` (7,634 lines / 46 files)**
+  - Split `efs_handler.go` (715) into files / nv / backup / mbn handlers.
+  - Split `proxy_handler.go` (542) into config / service / logs / catalog handlers.
+  - Consider splitting `shannon_ca_handler.go` (492) and `file_handler.go` (470) when next modified.
+- [ ] **3.3 Large single-file packages (opportunistic)**
+  - `internal/qos/qos.go` (509) → `config.go`, `tc.go`, `iptables.go`
+  - `internal/tunnel/tunnel.go` (489) → `config.go`, `manager.go`, `providers.go`
+  - `internal/telegram/bot.go` (761) → `config.go`, `lifecycle.go`, `polling.go`
+  - `internal/speedtest/speedtest.go` (659) & `internal/charger/charger.go` (498) → split only when actively worked on.
+- [ ] **3.4 Vendor baseband packages (low priority unless touching baseband)**
+  - `internal/efs/efs2_linux.go` (1,079), `internal/efs/diag_linux.go` (572), `internal/efs/nv_manager.go` (564)
+  - `internal/modem/netmonster_parser.go` (867), `internal/modem/modem.go` (626), `internal/modem/qrtr_bands.go` (601)
+  - `internal/shannon/nr_proto.go` (851), `internal/shannon/shannon_linux.go` (741)
+  - Goal: separate transport/codec/command runners from operations and parsers.
+- [ ] **Phase 3 Verification Gate**
+  - [ ] `go vet ./...`
+  - [ ] `go test -race ./...` (or targeted packages per PR)
+  - [ ] `go build -tags nomodem -o /dev/null .`
+  - [ ] Android ARM64 NDK (`CGO_ENABLED=1`) build
+
+---
+
+## Phase 4 — Frontend Svelte 5 Modularization (`TabScrcpy` Pattern)
+
+> Baseline: 37,487 lines in `frontend/src` (excluding `i18n/`).
+
+- [ ] **4.1 Shannon (2,199 lines / 2 files)**
+  - `ShannonCAEditor.svelte` (1,171) & `TabShannon.svelte` (1,028): extract CA/NR editor cards, upload API helper, and types.
+- [ ] **4.2 Overview (`TabOverview.svelte`, 1,074 lines)**
+  - Extract KPI cards, battery/system status card, and network/modem summary card.
+- [ ] **4.3 Appearance (`AppearanceModal.svelte`, 995 lines)**
+  - Split into color presets, wallpaper/blur, and typography/layout sections.
+- [ ] **4.4 Qualcomm (6,961 lines / 13 files)**
+  - Priority: `QualcommEFS.svelte` (951) & `QualcommNV.svelte` (803); extract shared toolbar/dialog/table helpers.
+  - Secondary: `QualcommCapability.svelte` (698), `QualcommIMEI.svelte` (686), `QualcommBands.svelte` (674).
+- [ ] **4.5 Single-file tabs (700–810 lines, prioritized by usage)**
+  - `TabNAS.svelte` (807)
+  - `TabSamsung.svelte` (795)
+  - `TabCharger.svelte` (783)
+  - `TabQoS.svelte` (745) — ideal to pair after Phase 1.1 if UI changes are needed
+  - `TabModem.svelte` (713)
+- [ ] **4.6 `TabScrcpy.svelte` (1,095 lines, optional)**
+  - Extract header/toolbar and canvas overlay only if UI changes are requested.
+- [ ] **Phase 4 Verification Gate**
+  - [ ] Neo-Brutalist (AMOLED/Light) styles, Sakuga controls, and `$LL.*` keys preserved
+  - [ ] `cd frontend && npm run check && npm run build`
+  - [ ] Visual and interaction check on browser / Galaxy Z Flip 3 per split tab
+
+---
+
+## Progress Log
+
+| Date | Item | Commit | Notes |
+|---|---|---|---|
+| 2026-12-29 | Plan created from read-only audit | *(uncommitted)* | Baseline `release/1.3.2` at `2e19660` |
+| 2026-12-29 | Phase 1 (1.1–1.6) completed & host/NDK verified | *(uncommitted)* | `go vet ./...`, `-race` 195 passed (6 pkgs), `-tags nomodem`, Android ARM64 NDK `19.2M` all green; device deploy `ca0a2304...` PID `8310`, owner confirmed Logcat/QoS/Proxy OK (Tunnel not tested live: no binaries) |
