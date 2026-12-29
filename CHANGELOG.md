@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.2] - Unreleased
 ### Fixed
-- **Scrcpy Display Selector**: The Main/Cover target-display selector now actually reaches the scrcpy server via its `--display-id=` argument. Previously `display_id` was parsed and stored but never passed to the server process, so the mirror always showed display 0 regardless of the selection (noticed on a folded Z Flip3, where Samsung renders the cover-screen UI on the main display).
+- **Scrcpy Display Selector**: The Main/Cover target-display selector now actually works. `display_id` is passed to the server as `--display-id=`, and the bundled `scrcpy-server.jar` is rebuilt from our ScrcpyForAndroid-mod fork (`feat/display-id`) where the server honors that argument for both capture and touch injection — previously the backend never sent it and the jar hardcoded display 0, so on a folded Z Flip3 the cover-screen UI was shown but touches landed on the sleeping main display.
 
 ## [1.3.1] - 2026-12-29
 ### Fixed
