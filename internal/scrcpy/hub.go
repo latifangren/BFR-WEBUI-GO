@@ -150,6 +150,9 @@ type Hub struct {
 	idleTimer   *time.Timer
 	stopChan    chan struct{}
 	cfg         ScrcpyConfig
+	// screenOff tracks that this hub turned the physical display off, so
+	// cleanup restores it even if the next session's config differs.
+	screenOff bool
 }
 
 var (
@@ -250,8 +253,19 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 	if cfg.TurnScreenOff {
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			_ = h.SetScreenPower(false)
+			if h.SetScreenPower(false) == nil {
+				h.mu.Lock()
+				h.screenOff = true
+				h.mu.Unlock()
+			}
 		}()
+	} else {
+		// Always restore physical display power when this session did not
+		// ask to turn it off: a previous session (or a previous webui
+		// process) may have left it off, which makes every frame black
+		// even though the encoder keeps producing them.
+		_ = h.SetScreenPower(true)
+		h.screenOff = false
 	}
 
 	// Start reading video stream
@@ -312,8 +326,9 @@ func (h *Hub) stopServerProcess() {
 func (h *Hub) cleanupLocked() {
 	// Restore physical display power if this session turned it off,
 	// otherwise the phone stays dark after the stream stops.
-	if h.cfg.TurnScreenOff && h.tcpConn != nil {
+	if (h.cfg.TurnScreenOff || h.screenOff) && h.tcpConn != nil {
 		_ = h.SetScreenPower(true)
+		h.screenOff = false
 		time.Sleep(100 * time.Millisecond)
 	}
 	h.isRunning = false
