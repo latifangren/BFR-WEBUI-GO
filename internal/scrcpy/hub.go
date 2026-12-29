@@ -156,6 +156,13 @@ func (h *Hub) ensureRunningLocked(cfg ScrcpyConfig) (bool, error) {
 					}
 				}()
 			}
+			// Keep StayAwake synced on reuse instead of forcing a server restart:
+			// neither buildServerCmd nor ScrcpyForAndroid-mod currently accepts a
+			// stay-awake flag or command, so restarting would drop active clients
+			// for no behavioral change.
+			if cfg.StayAwake != h.cfg.StayAwake {
+				h.cfg.StayAwake = cfg.StayAwake
+			}
 			h.mu.Unlock()
 			return true, nil
 		}

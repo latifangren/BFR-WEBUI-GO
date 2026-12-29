@@ -287,3 +287,73 @@ func TestHub_ControlWriteNoLockInversionWithCleanup(t *testing.T) {
 		t.Fatal("possible deadlock/lock inversion between SendControlPacket and cleanup")
 	}
 }
+
+func TestHub_ReuseSyncsStayAwakeWithoutRestart(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		header := make([]byte, 16)
+		binary.BigEndian.PutUint32(header[0:4], 1080)
+		binary.BigEndian.PutUint32(header[4:8], 2400)
+		binary.BigEndian.PutUint32(header[8:12], 540)
+		binary.BigEndian.PutUint32(header[12:16], 1200)
+		_, _ = conn.Write(header)
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+
+	var launches int
+	hub := &Hub{
+		clients:    make(map[*WSClient]bool),
+		serverAddr: ln.Addr().String(),
+		launchFn: func(cfg ScrcpyConfig) (*serverProcess, error) {
+			launches++
+			return nil, nil
+		},
+	}
+
+	cfg := DefaultConfig()
+	cfg.StayAwake = true
+	c1, _, _, _, _, _, reused1, err := hub.StartAndRegister(cfg, nil)
+	if err != nil {
+		t.Fatalf("first StartAndRegister failed: %v", err)
+	}
+	defer c1.Close()
+	if reused1 {
+		t.Fatal("expected first StartAndRegister reused=false")
+	}
+
+	// Toggling StayAwake must reuse the running session and update hub.cfg.StayAwake
+	// without spawning a second server process.
+	cfg.StayAwake = false
+	c2, _, _, _, _, _, reused2, err := hub.StartAndRegister(cfg, nil)
+	if err != nil {
+		t.Fatalf("second StartAndRegister failed: %v", err)
+	}
+	defer c2.Close()
+	if !reused2 {
+		t.Fatal("expected second StartAndRegister reused=true when only StayAwake changed")
+	}
+	if launches != 1 {
+		t.Fatalf("expected 1 server launch, got %d", launches)
+	}
+
+	hub.mu.Lock()
+	gotStayAwake := hub.cfg.StayAwake
+	snap := hub.cleanupLocked("stopped")
+	hub.mu.Unlock()
+	hub.performCleanup(snap)
+
+	if gotStayAwake {
+		t.Fatal("expected hub.cfg.StayAwake to be updated to false on reuse")
+	}
+}
