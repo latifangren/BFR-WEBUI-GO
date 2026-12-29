@@ -222,16 +222,11 @@
 
     try {
       isLteLoading = true
-      const res = await fetch('/api/shannon/ca/upload', { method: 'POST', body: formData })
-      const data = await res.json()
-      if (data.success) {
-        combos = data.combos || []
-        status = data.status
-        showLteUploadModal = false
-        toastStore.success($LL.shannon.ca.importedLte({ count: combos.length, name: file.name }))
-      } else {
-        toastStore.danger(data.error || $LL.shannon.ca.uploadFailed())
-      }
+      const data = await api.post<{ success: boolean; combos?: Combo[]; status: CAEditorStatus; error?: string }>('/api/shannon/ca/upload', formData)
+      combos = data.combos || []
+      status = data.status
+      showLteUploadModal = false
+      toastStore.success($LL.shannon.ca.importedLte({ count: combos.length, name: file.name }))
     } catch (err: any) {
       toastStore.danger(err.message || $LL.shannon.ca.uploadError())
     } finally {
@@ -417,16 +412,11 @@
 
     try {
       isNrLoading = true
-      const res = await fetch('/api/shannon/nr/upload', { method: 'POST', body: formData })
-      const data = await res.json()
-      if (data.success) {
-        nrCombos = data.combos || []
-        nrStatus = data.status
-        showNrUploadModal = false
-        toastStore.success($LL.shannon.ca.importedNr({ count: nrCombos.length, name: file.name }))
-      } else {
-        toastStore.danger(data.error || $LL.shannon.ca.uploadFailed())
-      }
+      const data = await api.post<{ success: boolean; combos?: NRCombo[]; status: NREditorStatus; error?: string }>('/api/shannon/nr/upload', formData)
+      nrCombos = data.combos || []
+      nrStatus = data.status
+      showNrUploadModal = false
+      toastStore.success($LL.shannon.ca.importedNr({ count: nrCombos.length, name: file.name }))
     } catch (err: any) {
       toastStore.danger(err.message || $LL.shannon.ca.uploadError())
     } finally {

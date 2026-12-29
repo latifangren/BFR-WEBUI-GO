@@ -219,18 +219,10 @@
     formData.append('path', activePane.currentPath)
 
     try {
-      const res = await fetch(
+      const data = await api.post<{ success?: boolean; uploaded?: number; error?: string }>(
         `/api/files/upload?path=${encodeURIComponent(activePane.currentPath)}`,
-        {
-          method: 'POST',
-          body: formData,
-          credentials: 'include',
-        }
+        formData
       )
-      const data = await res.json().catch(() => null)
-      if (!res.ok || (data && data.success === false)) {
-        throw new Error(data?.error || $LL.files.manager.toasts.uploadStatusFailed({ status: res.status }))
-      }
       const count = data?.uploaded ?? files.length
       toastStore.success($LL.files.manager.toasts.uploaded({ count }))
       await Promise.all([leftPane.refresh(), rightPane.refresh()])
