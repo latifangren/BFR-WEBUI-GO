@@ -43,10 +43,16 @@
   let fps = $state(0)
   let totalFrames = $state(0)
   let streamEngine = $state<'webcodecs' | 'mjpeg' | 'idle'>('idle')
+  // Frame (stream) dimensions: drive the stage aspect ratio only. The stream
+  // is capped by the resolution limit, so these are NOT touch coordinates.
   let detectedWidth = $state(1080)
   let detectedHeight = $state(2400)
   let streamWidth = $state(1080)
   let streamHeight = $state(2400)
+  // Physical display dimensions from stream metadata: touch injection works
+  // in this coordinate space.
+  let deviceWidth = $state(1080)
+  let deviceHeight = $state(2400)
   let codecName = $state('avc1.640033')
   let hardwareEncoderName = $state('Qualcomm c2.qti.avc (Hardware GPU/VPU)')
 
@@ -70,10 +76,27 @@
   // --- DOM & Engine References ---
   let canvasEl: HTMLCanvasElement | null = $state(null)
   let phoneStageEl: HTMLDivElement | null = $state(null)
+  // Hidden textarea that owns PC keyboard capture while it is active. IME
+  // composition (e.g. Vietnamese Telex) needs a real text surface: composed
+  // characters arrive via compositionend/input here, not as plain keydowns
+  // on window.
+  let captureEl: HTMLTextAreaElement | null = $state(null)
   let wsClient: WebSocketClient | null = null
   let videoDecoder: any = null
   let cachedSpsPps: Uint8Array | null = null
   let isDecoderConfigured = false
+  let configuredCodec = ''
+  // Acceleration fallback tiers, probed with VideoDecoder.isConfigSupported.
+  // Some GPUs (e.g. NVIDIA on dual-graphics laptops) black-screen with
+  // prefer-hardware, so a decoder error steps down one tier and retries.
+  const accelTiers = ['prefer-hardware', 'no-preference', 'prefer-software'] as const
+  let accelTier = 0
+  let decoderGeneration = 0
+  let awaitingKeyframe = false
+  // Latest keyframe seen while the decoder was still configuring. The async
+  // isConfigSupported probe can outlast the first IDR; without buffering it,
+  // a static screen stays black until the encoder happens to send another.
+  let pendingKeyframe: { data: Uint8Array; pts: number } | null = null
 
   let frameCounter = 0
   let fpsInterval: ReturnType<typeof setInterval> | null = null
@@ -85,6 +108,10 @@
       ? `${detectedWidth} / ${detectedHeight}`
       : '9 / 19.5'
   )
+
+  // Landscape streams need a wide stage; the portrait max-width would
+  // shrink them to a short strip.
+  let isLandscape = $derived(detectedWidth > detectedHeight)
 
   // Resolution options
   const resolutionOptions = $derived([
@@ -163,13 +190,48 @@
   }
 
   // --- WebCodecs Engine Initialization & Configuration ---
-  function initOrConfigureDecoder(codec: string) {
+  // Configures (or reconfigures) the decoder for the given codec string.
+  // Called when SPS/PPS arrives so the codec is the real one, and again
+  // whenever it changes (rotation, resolution switch). Acceleration is
+  // probed tier by tier instead of assuming prefer-hardware works.
+  async function initOrConfigureDecoder(codec: string) {
     if (typeof window === 'undefined' || !('VideoDecoder' in window)) {
       console.warn('[Scrcpy] Browser does not support WebCodecs VideoDecoder. Using fallback.')
       return false
     }
+    const targetCodec = codec || 'avc1.640033'
+    if (isDecoderConfigured && configuredCodec === targetCodec && videoDecoder?.state === 'configured') {
+      return true
+    }
+    const generation = ++decoderGeneration
 
     try {
+      // Probe from the current tier downward for a supported configuration.
+      let chosen: (typeof accelTiers)[number] | null = null
+      for (let tier = accelTier; tier < accelTiers.length; tier++) {
+        try {
+          // @ts-ignore - VideoDecoder global
+          const support = await VideoDecoder.isConfigSupported({
+            codec: targetCodec,
+            optimizeForLatency: true,
+            hardwareAcceleration: accelTiers[tier],
+          })
+          if (generation !== decoderGeneration) return false
+          if (support?.supported) {
+            chosen = accelTiers[tier]
+            accelTier = tier
+            break
+          }
+        } catch {
+          // Probe failure counts as unsupported; try the next tier.
+        }
+      }
+      if (!chosen) {
+        // Nothing probed as supported; last resort is a plain software try.
+        chosen = 'prefer-software'
+        accelTier = accelTiers.length - 1
+      }
+
       if (!videoDecoder || videoDecoder.state === 'closed') {
         // @ts-ignore - VideoDecoder global
         videoDecoder = new VideoDecoder({
@@ -178,22 +240,61 @@
           },
           error: (err: any) => {
             console.error('[WebCodecs] Decoder error:', err)
+            handleDecoderFailure()
           },
         })
+      } else if (videoDecoder.state === 'configured') {
+        videoDecoder.reset()
       }
 
-      if (videoDecoder.state === 'unconfigured' || !isDecoderConfigured) {
-        videoDecoder.configure({
-          codec: codec || 'avc1.640033',
-          optimizeForLatency: true,
-          hardwareAcceleration: 'prefer-hardware',
-        })
-        isDecoderConfigured = true
+      videoDecoder.configure({
+        codec: targetCodec,
+        optimizeForLatency: true,
+        hardwareAcceleration: chosen,
+      })
+      isDecoderConfigured = true
+      configuredCodec = targetCodec
+      // A fresh decoder can only start from an IDR keyframe. If one arrived
+      // while the probe above was running, replay it now instead of waiting
+      // for the encoder to send another (a static screen may not).
+      awaitingKeyframe = true
+      if (pendingKeyframe) {
+        const { data, pts } = pendingKeyframe
+        pendingKeyframe = null
+        try {
+          // @ts-ignore - EncodedVideoChunk global
+          videoDecoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: pts, data }))
+          awaitingKeyframe = false
+        } catch (err) {
+          console.warn('[WebCodecs] Buffered keyframe decode failed:', err)
+        }
       }
+      console.info(`[WebCodecs] Decoder configured: ${targetCodec} (${chosen})`)
       return true
     } catch (err) {
       console.warn('[WebCodecs] Configuration error:', err)
+      handleDecoderFailure()
       return false
+    }
+  }
+
+  // Step down one acceleration tier and reconfigure after a decoder error,
+  // instead of leaving a permanently black screen.
+  function handleDecoderFailure() {
+    isDecoderConfigured = false
+    configuredCodec = ''
+    if (videoDecoder && videoDecoder.state !== 'closed') {
+      try {
+        videoDecoder.close()
+      } catch {}
+      videoDecoder = null
+    }
+    if (accelTier < accelTiers.length - 1) {
+      accelTier++
+      console.warn(`[WebCodecs] Retrying decoder with ${accelTiers[accelTier]}`)
+      void initOrConfigureDecoder(codecName)
+    } else {
+      console.error('[WebCodecs] All decoder acceleration tiers failed.')
     }
   }
 
@@ -263,7 +364,8 @@
           isConnecting = false
           isMirroring = true
           streamEngine = 'webcodecs'
-          initOrConfigureDecoder(codecName)
+          // Decoder is configured when the SPS/PPS config packet arrives,
+          // so it gets the real codec instead of a guessed default.
 
           // Start 1-second FPS ticker
           if (fpsInterval) clearInterval(fpsInterval)
@@ -299,8 +401,8 @@
       try {
         const meta = JSON.parse(data)
         if (meta.type === 'metadata') {
-          if (meta.width) detectedWidth = meta.width
-          if (meta.height) detectedHeight = meta.height
+          if (meta.width) deviceWidth = meta.width
+          if (meta.height) deviceHeight = meta.height
           if (meta.videoWidth) streamWidth = meta.videoWidth
           if (meta.videoHeight) streamHeight = meta.videoHeight
           if (meta.engine === 'mjpeg') {
@@ -351,18 +453,16 @@
         // CONFIG packet (SPS/PPS)
         cachedSpsPps = nalData
         const detectedCodec = parseH264Sps(nalData)
-        if (detectedCodec) {
+        if (detectedCodec && detectedCodec !== codecName) {
           codecName = detectedCodec
+          // A keyframe buffered from the previous codec/shape is stale.
+          pendingKeyframe = null
         }
-        initOrConfigureDecoder(codecName)
+        void initOrConfigureDecoder(codecName)
         return
       }
 
       if (flag === 1 || flag === 0) {
-        if (!videoDecoder || videoDecoder.state !== 'configured') {
-          initOrConfigureDecoder(codecName)
-        }
-
         // Assemble NAL chunk. Prepend SPS/PPS if this is an IDR keyframe
         let chunkData: Uint8Array
         if (flag === 1 && cachedSpsPps && cachedSpsPps.length > 0) {
@@ -371,6 +471,25 @@
           chunkData.set(nalData, cachedSpsPps.length)
         } else {
           chunkData = nalData
+        }
+
+        if (!videoDecoder || videoDecoder.state !== 'configured') {
+          // Decoder still probing/configuring: keep the keyframe for replay
+          // instead of dropping the only IDR a static screen may send.
+          if (flag === 1) {
+            pendingKeyframe = { data: chunkData.slice(), pts }
+          }
+          void initOrConfigureDecoder(codecName)
+          return
+        }
+        if (awaitingKeyframe && flag !== 1) {
+          return
+        }
+        if (flag === 1) {
+          awaitingKeyframe = false
+          // Keep the latest keyframe so a decoder-error tier retry can
+          // restart decoding immediately instead of waiting for a new IDR.
+          pendingKeyframe = { data: chunkData.slice(), pts }
         }
 
         try {
@@ -439,6 +558,11 @@
     }
 
     isDecoderConfigured = false
+    configuredCodec = ''
+    accelTier = 0
+    decoderGeneration++
+    awaitingKeyframe = false
+    pendingKeyframe = null
     cachedSpsPps = null
     isMirroring = false
     isConnecting = false
@@ -475,13 +599,21 @@
     const rect = canvasEl.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 }
 
-    // Physical screen dimensions of the target device
-    const devW = detectedWidth || 1080
-    const devH = detectedHeight || 2400
+    // Touch coordinates live in physical display space, not stream space:
+    // the stream is capped by the resolution limit (e.g. a 2400x1080
+    // landscape display streams at 1280x576), so mapping clicks onto frame
+    // dimensions compresses touches toward the top-left. Orient the device
+    // dimensions to match the current frame.
+    const frameW = detectedWidth || 1080
+    const frameH = detectedHeight || 2400
+    const frameLandscape = frameW > frameH
+    const deviceLandscape = deviceWidth > deviceHeight
+    const devW = frameLandscape === deviceLandscape ? deviceWidth : deviceHeight
+    const devH = frameLandscape === deviceLandscape ? deviceHeight : deviceWidth
 
     // Compute exact rendered video area within canvas (handling any letterbox / aspect-ratio offsets)
     const containerAspect = rect.width / rect.height
-    const screenAspect = devW / devH
+    const screenAspect = frameW / frameH
 
     let renderW = rect.width
     let renderH = rect.height
@@ -516,6 +648,9 @@
     } catch {}
     const { x, y } = getCanvasCoordinates(e)
     sendEvent({ action: 'down', x, y, pointerId: e.pointerId })
+    // Canvas clicks steal focus from the capture textarea; take it back so
+    // IME composition keeps working after tapping the screen.
+    focusCapture()
   }
 
   function handlePointerMove(e: PointerEvent) {
@@ -556,9 +691,15 @@
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (!isMirroring || !isKeyboardActive) return
 
-    // Never capture when typing inside form fields
+    // Let the PC IME compose (e.g. Vietnamese Telex) inside the capture
+    // textarea; committed text arrives via compositionend/input.
+    if (e.isComposing || e.key === 'Process') return
+
     const target = e.target as HTMLElement | null
+    const inCapture = !!captureEl && target === captureEl
+    // Never capture when typing inside other form fields
     if (
+      !inCapture &&
       target &&
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
@@ -592,10 +733,39 @@
       return
     }
 
-    // Printable characters
-    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Printable characters. Inside the capture textarea they are delivered
+    // by input/compositionend instead, so only handle them here when focus
+    // is elsewhere (capture surface lost focus).
+    if (!inCapture && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
       sendEvent({ action: 'text', text: e.key })
+    }
+  }
+
+  // Committed text from the capture textarea: plain typing and IME
+  // composition results (Vietnamese diacritics included) both land here.
+  function handleCaptureInput(e: Event) {
+    const el = e.target as HTMLTextAreaElement
+    if ((e as InputEvent).isComposing) return
+    const text = el.value
+    el.value = ''
+    if (text) {
+      sendEvent({ action: 'text', text })
+    }
+  }
+
+  function handleCaptureCompositionEnd(e: CompositionEvent) {
+    const el = e.target as HTMLTextAreaElement
+    const text = e.data || el.value
+    el.value = ''
+    if (text) {
+      sendEvent({ action: 'text', text })
+    }
+  }
+
+  function focusCapture() {
+    if (isKeyboardActive && captureEl) {
+      captureEl.focus({ preventScroll: true })
     }
   }
 
@@ -782,7 +952,7 @@
     <div class="{showSettings ? 'lg:col-span-7 xl:col-span-8' : 'w-full'} flex flex-col items-center">
       <div
         bind:this={phoneStageEl}
-        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full max-w-sm sm:max-w-md transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
+        class="neo-card bg-card border-2 border-border shadow-neobrutal rounded-2xl p-2.5 sm:p-4 flex flex-col items-center w-full {isLandscape ? 'max-w-3xl' : 'max-w-sm sm:max-w-md'} transition-all relative {isFullscreen ? 'fixed inset-0 z-50 max-w-none rounded-none justify-center bg-black border-none' : ''}"
       >
         <!-- Phone Speaker & Camera Notch Top Accent -->
         <div class="w-full flex items-center justify-between font-mono text-[10px] text-muted pb-1.5 sm:pb-2 mb-1.5 sm:mb-2 border-b border-border">
@@ -805,6 +975,19 @@
             {/if}
           </div>
         </div>
+
+        <!-- Hidden IME capture surface for PC keyboard capture -->
+        <textarea
+          bind:this={captureEl}
+          oninput={handleCaptureInput}
+          oncompositionend={handleCaptureCompositionEnd}
+          class="absolute opacity-0 pointer-events-none w-px h-px -z-10"
+          aria-hidden="true"
+          tabindex="-1"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        ></textarea>
 
         <!-- Phone Screen Surface Area -->
         <div
@@ -975,7 +1158,10 @@
               onclick={() => {
                 isKeyboardActive = !isKeyboardActive
                 if (isKeyboardActive) {
+                  focusCapture()
                   toastStore.info($LL.scrcpy.toasts.keyboardOn(), $LL.scrcpy.toasts.keyboardOnTitle())
+                } else {
+                  captureEl?.blur()
                 }
               }}
               title={isKeyboardActive ? $LL.scrcpy.nav.keyboardOffTitle() : $LL.scrcpy.nav.keyboardOnTitle()}

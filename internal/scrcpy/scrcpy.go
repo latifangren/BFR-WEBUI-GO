@@ -144,10 +144,7 @@ func handleInputEvent(evt InputEvent, touch *fallbackTouchState) {
 			_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input keyevent %d", evt.KeyCode)).Run()
 		}
 	case "text":
-		safeText := SanitizeInput(evt.Text)
-		if safeText != "" {
-			_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input text '%s'", safeText)).Run()
-		}
+		injectText(evt.Text)
 	case "back":
 		_ = exec.Command(config.SUBin, "-c", "input keyevent 4").Run()
 	case "home":
@@ -184,10 +181,7 @@ func handleHubInput(hub *Hub, evt InputEvent) {
 	case "screen_power_on":
 		_ = hub.SetScreenPower(true)
 	case "text":
-		safeText := SanitizeInput(evt.Text)
-		if safeText != "" {
-			_ = exec.Command(config.SUBin, "-c", fmt.Sprintf("input text '%s'", safeText)).Run()
-		}
+		injectText(evt.Text)
 	}
 }
 

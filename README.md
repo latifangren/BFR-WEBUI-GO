@@ -104,7 +104,7 @@ BFR-WEBUI-GO Architecture
 
 ## 📥 Installation
 
-1. Download `BFR-WEBUI-Magisk-v1.3.0.zip` from the [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases) page.
+1. Download `BFR-WEBUI-Magisk-v1.3.1.zip` from the [Releases](https://github.com/latifangren/BFR-WEBUI-GO/releases) page.
 2. Open the **Magisk / KernelSU / APatch** app -> navigate to the **Modules** tab -> select **Install from storage** -> choose the downloaded ZIP file -> wait for the installation process to complete -> **Reboot** your device.
 3. Open a browser on any device connected to the same Wi-Fi or hotspot network and navigate to:
    - **HTTP**: `http://<DEVICE-IP>` (standard port 80 default)

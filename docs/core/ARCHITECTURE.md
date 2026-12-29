@@ -12,7 +12,7 @@ BFR-WEBUI-GO/
 ├── tweaks.json                  # Konfigurasi bawaan untuk optimasi jaringan & kernel
 │
 ├── module/                      # Isi modul Magisk (persis isi file ZIP rilis)
-│   ├── module.prop              # Metadata modul Android (id, name, version v1.3.0, author)
+│   ├── module.prop              # Metadata modul Android (id, name, version v1.3.1, author)
 │   ├── customize.sh             # Script instalasi & setup izin saat di-flash via Root Manager
 │   ├── service.sh               # Script startup otomatis saat booting perangkat Android
 │   ├── system.prop              # System properties bawaan modul Android
