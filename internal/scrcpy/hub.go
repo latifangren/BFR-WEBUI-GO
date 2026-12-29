@@ -264,7 +264,10 @@ func (h *Hub) Start(cfg ScrcpyConfig) error {
 		// ask to turn it off: a previous session (or a previous webui
 		// process) may have left it off, which makes every frame black
 		// even though the encoder keeps producing them.
-		_ = h.SetScreenPower(true)
+		// Start holds h.mu and SendControlPacket locks it again; sending
+		// synchronously here deadlocks Start before readLoop ever runs
+		// (stream connects, zero frames). Send from a goroutine.
+		go func() { _ = h.SetScreenPower(true) }()
 		h.screenOff = false
 	}
 
@@ -327,7 +330,9 @@ func (h *Hub) cleanupLocked() {
 	// Restore physical display power if this session turned it off,
 	// otherwise the phone stays dark after the stream stops.
 	if (h.cfg.TurnScreenOff || h.screenOff) && h.tcpConn != nil {
-		_ = h.SetScreenPower(true)
+		// cleanupLocked runs with h.mu held; SetScreenPower would deadlock
+		// re-locking it via SendControlPacket. Write the packet directly.
+		_ = writeControlPacket(h.tcpConn, screenPowerPacket(true))
 		h.screenOff = false
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -479,6 +484,16 @@ func (h *Hub) UnregisterClient(client *WSClient) {
 }
 
 // SendControlPacket writes a binary ControlPacket (Type 2) down the open TCP socket.
+func writeControlPacket(conn net.Conn, data []byte) error {
+	packetSize := 1 + len(data)
+	buf := make([]byte, 4+1+len(data))
+	binary.BigEndian.PutUint32(buf[0:4], uint32(packetSize))
+	buf[4] = 2 // CONTROL packet type
+	copy(buf[5:], data)
+	_, err := conn.Write(buf)
+	return err
+}
+
 func (h *Hub) SendControlPacket(data []byte) error {
 	h.controlMu.Lock()
 	defer h.controlMu.Unlock()
@@ -490,19 +505,11 @@ func (h *Hub) SendControlPacket(data []byte) error {
 	if conn == nil {
 		return fmt.Errorf("no active scrcpy connection")
 	}
-
-	packetSize := 1 + len(data)
-	buf := make([]byte, 4+1+len(data))
-	binary.BigEndian.PutUint32(buf[0:4], uint32(packetSize))
-	buf[4] = 2 // CONTROL packet type
-	copy(buf[5:], data)
-
-	_, err := conn.Write(buf)
-	return err
+	return writeControlPacket(conn, data)
 }
 
 // SetScreenPower controls physical display power (false = OFF, true = ON/NORMAL).
-func (h *Hub) SetScreenPower(on bool) error {
+func screenPowerPacket(on bool) []byte {
 	mode := 0 // POWER_MODE_OFF
 	if on {
 		mode = 2 // POWER_MODE_NORMAL
@@ -510,7 +517,11 @@ func (h *Hub) SetScreenPower(on bool) error {
 	data := make([]byte, 8)
 	binary.BigEndian.PutUint32(data[0:4], 99) // custom command 99
 	binary.BigEndian.PutUint32(data[4:8], uint32(mode))
-	return h.SendControlPacket(data)
+	return data
+}
+
+func (h *Hub) SetScreenPower(on bool) error {
+	return h.SendControlPacket(screenPowerPacket(on))
 }
 
 // SendKey injects an Android keycode with < 0.1ms latency.
