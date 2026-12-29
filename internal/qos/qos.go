@@ -459,7 +459,7 @@ func (m *Manager) applyIPTablesMangle(iface string, cfg *QoSConfig, rulesCount *
 			continue
 		}
 
-		ipClean := strings.ReplaceAll(client.IP, ".", "_")
+		ipClean := hashlimitIPName(client.IP)
 		if client.DownloadLimit > 0 {
 			cmds = append(cmds, fmt.Sprintf(
 				"iptables -t mangle -A BFR_QOS -d %s -m hashlimit --hashlimit-name qos_d_%s --hashlimit-above %dmbit/sec -j DROP",
@@ -484,6 +484,11 @@ func (m *Manager) applyIPTablesMangle(iface string, cfg *QoSConfig, rulesCount *
 	}
 
 	return nil
+}
+
+func hashlimitIPName(ip string) string {
+	r := strings.NewReplacer(".", "_", ":", "_")
+	return r.Replace(ip)
 }
 
 func (m *Manager) GetStatus() QoSStatus {

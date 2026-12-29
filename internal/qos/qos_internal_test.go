@@ -187,3 +187,19 @@ func TestRejectInvalidIface(t *testing.T) {
 		t.Errorf("expected detectedIface to remain 'ap0', got %q", mgr.detectedIface)
 	}
 }
+
+func TestHashlimitIPName(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"192.168.1.10", "192_168_1_10"},
+		{"2001:db8::1", "2001_db8__1"},
+		{"fe80::1ff:fe23:4567:890a", "fe80__1ff_fe23_4567_890a"},
+	}
+	for _, tc := range cases {
+		if got := hashlimitIPName(tc.in); got != tc.want {
+			t.Errorf("hashlimitIPName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
