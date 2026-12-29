@@ -275,9 +275,16 @@ func (h *Hub) startServerProcess(jarPath string, cfg ScrcpyConfig) error {
 
 	// The server parses --display-id= to choose which display to mirror;
 	// without it the Main/Cover selector in the UI had no effect.
+	// DisplayID 2 is the Virtual sentinel: an own-content virtual display
+	// (1080x2400/420dpi) that works while a foldable is folded, when the
+	// physical main display is off and renders nothing.
+	displayArg := fmt.Sprintf("--display-id=%d", cfg.DisplayID)
+	if cfg.DisplayID == 2 {
+		displayArg = "--new-display=1080x2400/420"
+	}
 	cmdStr := fmt.Sprintf(
-		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d --display-id=%d",
-		jarPath, maxSize, bitRate, cfg.MaxFps, cfg.DisplayID,
+		"cd / && CLASSPATH=%s app_process / org.server.scrcpy.Server 127.0.0.1 %d %d true false h264 - %d %s",
+		jarPath, maxSize, bitRate, cfg.MaxFps, displayArg,
 	)
 
 	h.serverCmd = exec.Command(config.SUBin, "-c", cmdStr)

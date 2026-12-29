@@ -61,7 +61,7 @@
   let bitRate = $state(8000000) // 2M, 4M, 8M, 16M, 24M, 32M or custom
   let customBitrateMbps = $state(8)
   let maxFps = $state(60) // 30 FPS vs 60 FPS
-  let displayId = $state(0) // Main (0) vs Cover (1)
+  let displayId = $state(0) // Main (0) vs Cover (1) vs Virtual (2, own-content display)
   let turnScreenOff = $state(false)
   let stayAwake = $state(true)
   let settingsChanged = $state(false)
@@ -1304,7 +1304,7 @@
                 <div class="block text-[11px] font-bold text-muted uppercase tracking-wider mb-1.5">
                   {$LL.scrcpy.stream.targetDisplay()}
                 </div>
-                <div class="grid grid-cols-2 gap-1.5">
+                <div class="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     class="py-1.5 text-center rounded border cursor-pointer {displayId === 0 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
@@ -1324,6 +1324,16 @@
                     }}
                   >
                     {$LL.scrcpy.stream.coverDisplay()}
+                  </button>
+                  <button
+                    type="button"
+                    class="py-1.5 text-center rounded border cursor-pointer {displayId === 2 ? 'bg-accent text-accent-text border-accent font-bold' : 'bg-card-sub border-border'}"
+                    onclick={() => {
+                      displayId = 2
+                      onSettingModified()
+                    }}
+                  >
+                    Virtual
                   </button>
                 </div>
               </div>
