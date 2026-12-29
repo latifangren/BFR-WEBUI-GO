@@ -93,6 +93,10 @@
   let accelTier = 0
   let decoderGeneration = 0
   let awaitingKeyframe = false
+  // Latest keyframe seen while the decoder was still configuring. The async
+  // isConfigSupported probe can outlast the first IDR; without buffering it,
+  // a static screen stays black until the encoder happens to send another.
+  let pendingKeyframe: { data: Uint8Array; pts: number } | null = null
 
   let frameCounter = 0
   let fpsInterval: ReturnType<typeof setInterval> | null = null
@@ -250,8 +254,21 @@
       })
       isDecoderConfigured = true
       configuredCodec = targetCodec
-      // A fresh decoder can only start from an IDR keyframe.
+      // A fresh decoder can only start from an IDR keyframe. If one arrived
+      // while the probe above was running, replay it now instead of waiting
+      // for the encoder to send another (a static screen may not).
       awaitingKeyframe = true
+      if (pendingKeyframe) {
+        const { data, pts } = pendingKeyframe
+        pendingKeyframe = null
+        try {
+          // @ts-ignore - EncodedVideoChunk global
+          videoDecoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: pts, data }))
+          awaitingKeyframe = false
+        } catch (err) {
+          console.warn('[WebCodecs] Buffered keyframe decode failed:', err)
+        }
+      }
       console.info(`[WebCodecs] Decoder configured: ${targetCodec} (${chosen})`)
       return true
     } catch (err) {
@@ -436,24 +453,16 @@
         // CONFIG packet (SPS/PPS)
         cachedSpsPps = nalData
         const detectedCodec = parseH264Sps(nalData)
-        if (detectedCodec) {
+        if (detectedCodec && detectedCodec !== codecName) {
           codecName = detectedCodec
+          // A keyframe buffered from the previous codec/shape is stale.
+          pendingKeyframe = null
         }
-        initOrConfigureDecoder(codecName)
+        void initOrConfigureDecoder(codecName)
         return
       }
 
       if (flag === 1 || flag === 0) {
-        if (!videoDecoder || videoDecoder.state !== 'configured') {
-          void initOrConfigureDecoder(codecName)
-        }
-        if (awaitingKeyframe && flag !== 1) {
-          return
-        }
-        if (flag === 1) {
-          awaitingKeyframe = false
-        }
-
         // Assemble NAL chunk. Prepend SPS/PPS if this is an IDR keyframe
         let chunkData: Uint8Array
         if (flag === 1 && cachedSpsPps && cachedSpsPps.length > 0) {
@@ -462,6 +471,25 @@
           chunkData.set(nalData, cachedSpsPps.length)
         } else {
           chunkData = nalData
+        }
+
+        if (!videoDecoder || videoDecoder.state !== 'configured') {
+          // Decoder still probing/configuring: keep the keyframe for replay
+          // instead of dropping the only IDR a static screen may send.
+          if (flag === 1) {
+            pendingKeyframe = { data: chunkData.slice(), pts }
+          }
+          void initOrConfigureDecoder(codecName)
+          return
+        }
+        if (awaitingKeyframe && flag !== 1) {
+          return
+        }
+        if (flag === 1) {
+          awaitingKeyframe = false
+          // Keep the latest keyframe so a decoder-error tier retry can
+          // restart decoding immediately instead of waiting for a new IDR.
+          pendingKeyframe = { data: chunkData.slice(), pts }
         }
 
         try {
@@ -534,6 +562,7 @@
     accelTier = 0
     decoderGeneration++
     awaitingKeyframe = false
+    pendingKeyframe = null
     cachedSpsPps = null
     isMirroring = false
     isConnecting = false
