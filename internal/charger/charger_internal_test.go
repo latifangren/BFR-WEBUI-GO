@@ -225,3 +225,85 @@ func TestDynamicSysfsAutoScanner(t *testing.T) {
 	}
 	mgr.mu.Unlock()
 }
+
+func TestHardwareStateSyncRestoresLatchedOffSwitch(t *testing.T) {
+	tempDir := t.TempDir()
+	battDir := filepath.Join(tempDir, "battery")
+	_ = os.MkdirAll(battDir, 0755)
+	_ = os.WriteFile(filepath.Join(battDir, "capacity"), []byte("38\n"), 0644)
+	_ = os.WriteFile(filepath.Join(battDir, "status"), []byte("Discharging\n"), 0644)
+	t.Setenv("BFR_MOCK_SYSFS_POWER_SUPPLY", battDir)
+
+	// Simulate Samsung batt_slate_mode latched at "1" (OFF) across a daemon restart
+	// where in-memory chargingDisabled starts as false.
+	slateNode := filepath.Join(tempDir, "batt_slate_mode")
+	_ = os.WriteFile(slateNode, []byte("1\n"), 0644)
+
+	mgr := &Manager{
+		config: Config{
+			Enabled:      true,
+			StartPercent: 65,
+			StopPercent:  80,
+		},
+		activeProfile: &SwitchProfile{
+			ID:   "samsung_batt_slate_mode",
+			Name: "Samsung (batt_slate_mode)",
+			Nodes: []SwitchNode{
+				{Path: slateNode, OnValue: "0", OffValue: "1"},
+			},
+			IsBypass: true,
+		},
+		chargingDisabled: false,
+	}
+
+	mgr.mu.Lock()
+	mgr.syncChargingStateLocked()
+	if !mgr.chargingDisabled {
+		t.Fatalf("expected syncChargingStateLocked to detect latched OFF switch")
+	}
+	mgr.evaluateLocked()
+	mgr.mu.Unlock()
+
+	val, err := readSysfs(slateNode)
+	if err != nil {
+		t.Fatalf("failed reading mock slate node: %v", err)
+	}
+	if val != "0" {
+		t.Errorf("expected batt_slate_mode restored to 0 at 38%%, got %q", val)
+	}
+	if mgr.chargingDisabled {
+		t.Error("expected chargingDisabled to be false after resuming charge")
+	}
+
+	// Simulate limiter disabled while node is still latched OFF and flag is stale false.
+	_ = os.WriteFile(slateNode, []byte("1\n"), 0644)
+	mgr.config.Enabled = false
+	mgr.chargingDisabled = false
+	mgr.mu.Lock()
+	mgr.evaluateLocked()
+	mgr.mu.Unlock()
+
+	val, _ = readSysfs(slateNode)
+	if val != "0" {
+		t.Errorf("expected batt_slate_mode restored to 0 when limiter disabled, got %q", val)
+	}
+
+	// Multi-node profile: ignore nodes where OnValue == OffValue.
+	fixedNode := filepath.Join(tempDir, "charging_enabled")
+	toggleNode := filepath.Join(tempDir, "op_disable_charge")
+	_ = os.WriteFile(fixedNode, []byte("0\n"), 0644)
+	_ = os.WriteFile(toggleNode, []byte("0\n"), 0644)
+	mgr.activeProfile = &SwitchProfile{
+		ID: "oplus_multi_node",
+		Nodes: []SwitchNode{
+			{Path: fixedNode, OnValue: "0", OffValue: "0"},
+			{Path: toggleNode, OnValue: "0", OffValue: "1"},
+		},
+	}
+	mgr.mu.Lock()
+	disabled, known := mgr.isSwitchDisabledLocked()
+	mgr.mu.Unlock()
+	if !known || disabled {
+		t.Errorf("expected multi-node ON state (known=true, disabled=false), got known=%v disabled=%v", known, disabled)
+	}
+}
