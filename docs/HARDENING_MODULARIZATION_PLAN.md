@@ -58,20 +58,17 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 
 ## Phase 2 — Layering & `nomodem` Seam Consistency
 
-- [ ] **2.1 Extract `internal/logcat/` service from `internal/handlers/logcat_handler.go`**
-  - Move `exec.Command` subprocess management and line streaming out of the HTTP/WebSocket handler layer.
-- [ ] **2.2 Align `//go:build !nomodem` tags across vendor packages**
-  - Review `internal/efs/*`, `internal/shannon/*`, and `internal/samsung/samsung.go` (currently `linux || android`, protected today by `routes_vendor_stub.go` not importing them).
-  - Ensure any tag alignment preserves host tests and `go build -tags nomodem`.
-- [ ] **2.3 Centralize direct frontend `fetch()` and `EventSource` calls into API client**
-  - `frontend/src/components/tabs/files/TabFileManager.svelte:222`
-  - `frontend/src/components/tabs/shannon/ShannonCAEditor.svelte:225,420`
-  - `frontend/src/components/tabs/tools/TabTools.svelte:117`
-  - `frontend/src/components/tabs/proxy/ProxyLogs.svelte:37`
-- [ ] **Phase 2 Verification Gate**
-  - [ ] `go test -race ./internal/handlers/... ./internal/logcat/...`
-  - [ ] `go build -tags nomodem -o /dev/null .` + confirm zero vendor strings/symbols in binary
-  - [ ] `cd frontend && npm run check && npm run build`
+- [x] **2.1 Extract `internal/logcat/` service from `internal/handlers/logcat_handler.go`**
+  - Moved `os/exec`, `bufio`, `io`, `config.SUBin`, startup fallback, 256KB scanner buffer, and `cmd.Wait()` reaper into `internal/logcat/logcat.go` (tests moved to `internal/logcat/logcat_test.go`).
+- [x] **2.2 Align `//go:build !nomodem` tags across vendor packages**
+  - Updated 42 files (`internal/efs/` 29, `internal/shannon/` 12, `internal/samsung/` 1; `samsung_test.go` already tagged) — header-only build-tag changes.
+- [x] **2.3 Centralize direct frontend `fetch()` and `EventSource` calls into API client**
+  - Added `requestBlob` (`api.blob`) and `createEventSource` (`api.eventSource`) in `frontend/src/api/client.ts`.
+  - Migrated `TabFileManager.svelte`, `ShannonCAEditor.svelte` (×2), `TabTools.svelte`, and `ProxyLogs.svelte` (`grep` confirms 0 direct `fetch()`/`new EventSource()` left in `frontend/src/components/`).
+- [x] **Phase 2 Verification Gate**
+  - [x] `go vet ./...` & `go test -race ./internal/logcat/... ./internal/handlers/...` (ok)
+  - [x] `go build -tags nomodem` + `go tool nm` confirmed zero `internal/(efs|shannon|samsung).` symbols
+  - [x] `cd frontend && npm run check && npm run build` (0 errors, 0 warnings)
 
 ---
 
@@ -137,4 +134,5 @@ This document tracks safety guardrails, architectural layering fixes, and modula
 | Date | Item | Commit | Notes |
 |---|---|---|---|
 | 2026-12-29 | Plan created from read-only audit | *(uncommitted)* | Baseline `release/1.3.2` at `2e19660` |
-| 2026-12-29 | Phase 1 (1.1–1.6) completed & host/NDK verified | *(uncommitted)* | `go vet ./...`, `-race` 195 passed (6 pkgs), `-tags nomodem`, Android ARM64 NDK `19.2M` all green; device deploy `ca0a2304...` PID `8310`, owner confirmed Logcat/QoS/Proxy OK (Tunnel not tested live: no binaries) |
+| 2026-12-29 | Phase 1 (1.1–1.6) completed & host/NDK verified | `7ff2a46`, `f55ce18` | `go vet ./...`, `-race` 195 passed (6 pkgs), `-tags nomodem`, Android ARM64 NDK `19.2M` all green; device deploy `ca0a2304...` PID `8310`, owner confirmed Logcat/QoS/Proxy OK (Tunnel not tested live: no binaries) |
+| 2026-12-29 | Phase 2 (2.1–2.3) completed & verified | *(uncommitted)* | `internal/logcat/` extracted, 42 vendor files aligned to `!nomodem` (`ZERO_VENDOR_PKG_SYMBOLS`), 5 direct `fetch`/`EventSource` centralized; `go vet`, `-race`, `-tags nomodem`, `npm run check && build` all green |
