@@ -392,9 +392,7 @@ func (h *Hub) registerClientLocked(ws *websocket.Conn) (*WSClient, int, int, int
 // UnregisterClient removes a WebSocket client from the Hub and schedules idle server shutdown.
 func (h *Hub) UnregisterClient(client *WSClient) {
 	h.mu.Lock()
-	if _, exists := h.clients[client]; exists {
-		delete(h.clients, client)
-	}
+	delete(h.clients, client)
 	remaining := len(h.clients)
 	sid := h.sessionID
 	if remaining == 0 && h.isRunning {

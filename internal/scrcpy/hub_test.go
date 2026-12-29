@@ -52,15 +52,19 @@ func TestHub_HeaderTimeoutDoesNotDeadlockMu(t *testing.T) {
 	defer conn.Close()
 
 	// While Start is blocked waiting on the 16-byte header, h.mu MUST remain free.
-	muAcquired := make(chan struct{})
+	muAcquired := make(chan bool, 1)
 	go func() {
 		hub.mu.Lock()
+		running := hub.isRunning
 		hub.mu.Unlock()
-		close(muAcquired)
+		muAcquired <- running
 	}()
 
 	select {
-	case <-muAcquired:
+	case running := <-muAcquired:
+		if running {
+			t.Fatal("expected hub.isRunning to be false while waiting for 16-byte header")
+		}
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("h.mu appears to be held while waiting for 16-byte header")
 	}
