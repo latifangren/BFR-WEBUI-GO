@@ -61,7 +61,21 @@ func buildServerCmd(jarPath string, cfg ScrcpyConfig) string {
 }
 
 // killLeftoverServer stops any lingering org.server.scrcpy.Server app_process.
-// The bracket trick prevents the sh -c wrapper itself from matching pkill -f.
+//
+// Global pkill is intentionally kept for this singleton design instead of
+// restricting termination to the Go child PID or process group:
+//  1. Hub is a singleton owning TCP 127.0.0.1:7007, so at most one
+//     org.server.scrcpy.Server instance may exist on the device at a time.
+//  2. On Android/Magisk, `su -c` executes the target shell and app_process
+//     under magiskd rather than inside the Go child's process group, so
+//     killing only cmd.Process (or its pgid) leaves app_process holding 7007.
+//  3. After a webui crash, SIGKILL, or redeploy, no PID is recorded for the
+//     orphaned server, so global cleanup is required to free port 7007 before
+//     the next start.
+//
+// Note: run this via direct root `sh -c` (not `su -c`) so Magisk's notify
+// command argv does not echo the unescaped class name; the bracket trick
+// prevents the `sh -c` wrapper itself from matching `pkill -f`.
 func killLeftoverServer() {
 	_ = exec.Command("sh", "-c", "pkill -9 -f '[o]rg.server.scrcpy.Server' 2>/dev/null || true").Run()
 }
