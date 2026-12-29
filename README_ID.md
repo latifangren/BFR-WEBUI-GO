@@ -126,9 +126,9 @@ Arsitektur BFR-WEBUI-GO
 ### Atribusi Biner Scrcpy Server
 
 - **Proyek Upstream**: [ScrcpyForAndroid](https://github.com/zwc456baby/ScrcpyForAndroid) oleh [zwc456baby](https://github.com/zwc456baby), berlisensi di bawah [GPL-3.0](https://github.com/zwc456baby/ScrcpyForAndroid/blob/main/LICENSE).
-- **Rilis Biner**: [v1.7.0](https://github.com/zwc456baby/ScrcpyForAndroid/releases/tag/v1.7.0), dipublikasikan 11 November 2026; aset rilis `scrcpy-1.7.0-r37-release.apk`.
-- **Komponen Tertanam**: `assets/scrcpy-server.jar`, diekstrak dari APK tersebut; server melaporkan versi internal `1.3.2`.
-- **SHA-256 (`scrcpy-server.jar`)**: `9c63559fe783b2f03890409e16189cb32959cac65d087660b2013ce3163c9295`.
+- **Sumber Fork**: [ScrcpyForAndroid-mod (`feat/new-display`)](https://github.com/latifangren/ScrcpyForAndroid-mod/tree/feat/new-display), commit `9c56a99` (menambahkan `--display-id`, `--new-display`, perintah daya layar `99`, bind khusus loopback dengan `SO_REUSEADDR`, flag codec-config eksplisit, dan guard logging/rotation-watcher).
+- **Komponen Tertanam**: `server/build/outputs/apk/release/server-release-unsigned.apk` yang disalin sebagai `module/bin/scrcpy-server.jar`; server melaporkan versi internal `1.3.2`.
+- **SHA-256 (`scrcpy-server.jar`)**: `29a891ab39631e11c265defaa2efc12e836af4f872f4c82a7c1a70feb325fdfa`.
 
 ---
 

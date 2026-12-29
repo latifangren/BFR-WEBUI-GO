@@ -40,24 +40,30 @@ func TestInputTextCommands(t *testing.T) {
 // The helper claims com.android.shell to ClipboardService, so it must run
 // as UID 2000 (shell); as root Android rejects the claim and the
 // clipboard-paste fallback dies.
-func TestTextInjectCommandsRunAsShellUID(t *testing.T) {
-	setup, copyCmd, run := textInjectCommands("/data/adb/modules/bfr_webui_go/bin/text_inject.dex", "dGnhur8=")
-	for _, want := range []string{"mkdir -p", "dalvik-cache/arm64", "chown -R 2000:2000"} {
-		if !strings.Contains(setup, want) {
-			t.Errorf("setup %q missing %q", setup, want)
+func TestTextInjectCommandRunsAsShellUID(t *testing.T) {
+	cmd := textInjectCommand("/data/adb/modules/bfr_webui_go/bin/text_inject.dex", "dGnhur8=")
+	for _, want := range []string{
+		"mkdir -p",
+		"dalvik-cache/arm64",
+		"chown -R 2000:2000",
+		"chmod 755",
+		"cp -f",
+		"chown 2000:2000",
+		"chmod 444",
+		"/data/local/tmp/textinjecttmp/text_inject.dex",
+		"su 2000 -c",
+		"ANDROID_DATA=/data/local/tmp/textinjecttmp",
+		"CLASSPATH=/data/local/tmp/textinjecttmp/text_inject.dex",
+		"app_process / org.bfr.textinject.TextInject dGnhur8=",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("cmd %q missing %q", cmd, want)
 		}
 	}
-	for _, want := range []string{"cp -f", "chown 2000:2000", "chmod 444", "/data/local/tmp/textinjecttmp/text_inject.dex"} {
-		if !strings.Contains(copyCmd, want) {
-			t.Errorf("copy %q missing %q", copyCmd, want)
-		}
+	if strings.Contains(cmd, "chmod -R 777") {
+		t.Errorf("cmd %q should not use overly permissive chmod -R 777", cmd)
 	}
-	for _, want := range []string{"su 2000 -c", "ANDROID_DATA=/data/local/tmp/textinjecttmp", "CLASSPATH=/data/local/tmp/textinjecttmp/text_inject.dex", "app_process / org.bfr.textinject.TextInject dGnhur8="} {
-		if !strings.Contains(run, want) {
-			t.Errorf("run %q missing %q", run, want)
-		}
-	}
-	if strings.HasPrefix(run, "CLASSPATH=") {
-		t.Errorf("run %q launches app_process directly as root", run)
+	if strings.HasPrefix(cmd, "CLASSPATH=") {
+		t.Errorf("cmd %q launches app_process directly as root", cmd)
 	}
 }

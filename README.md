@@ -126,9 +126,9 @@ BFR-WEBUI-GO Architecture
 ### Scrcpy Server Binary Attribution
 
 - **Upstream project**: [ScrcpyForAndroid](https://github.com/zwc456baby/ScrcpyForAndroid) by [zwc456baby](https://github.com/zwc456baby), licensed under [GPL-3.0](https://github.com/zwc456baby/ScrcpyForAndroid/blob/main/LICENSE).
-- **Binary release**: [v1.7.0](https://github.com/zwc456baby/ScrcpyForAndroid/releases/tag/v1.7.0), published November 11, 2026; release asset `scrcpy-1.7.0-r37-release.apk`.
-- **Bundled component**: `assets/scrcpy-server.jar`, extracted from that APK; the server reports internal version `1.3.2`.
-- **SHA-256 (`scrcpy-server.jar`)**: `9c63559fe783b2f03890409e16189cb32959cac65d087660b2013ce3163c9295`.
+- **Fork source**: [ScrcpyForAndroid-mod (`feat/new-display`)](https://github.com/latifangren/ScrcpyForAndroid-mod/tree/feat/new-display), commit `9c56a99` (adds `--display-id`, `--new-display`, command `99` screen power control, loopback-only bind with `SO_REUSEADDR`, explicit codec-config flags, and safe logging/rotation-watcher guards).
+- **Bundled component**: `server/build/outputs/apk/release/server-release-unsigned.apk` copied as `module/bin/scrcpy-server.jar`; server reports internal version `1.3.2`.
+- **SHA-256 (`scrcpy-server.jar`)**: `29a891ab39631e11c265defaa2efc12e836af4f872f4c82a7c1a70feb325fdfa`.
 
 ---
 

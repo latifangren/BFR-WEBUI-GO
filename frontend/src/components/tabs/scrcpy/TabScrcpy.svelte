@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount } from 'svelte'
   import {
     Smartphone,
     Play,
@@ -36,13 +36,29 @@
   import { themeStore } from '../../../stores/theme.svelte'
   import SakugaCheckbox from '../../ui/SakugaCheckbox.svelte'
   import { LL } from '../../../i18n/i18n-svelte'
+  import type { StreamEngine } from './types'
+  import {
+    buildScrcpyWsPath,
+    isJpegData,
+    isStatusMessage,
+    isValidMetadata,
+    parseBinaryPacket,
+  } from './protocol'
+  import { ScrcpyDecoder } from './decoder'
+  import {
+    getCanvasCoordinates,
+    ImeDeduplicator,
+    KEYBOARD_KEYCODE_MAP,
+  } from './input'
+
+  const RECONNECT_BACKOFF_MS = [1500, 3000, 5000]
 
   // --- Runtime Streaming & Device State ---
   let isMirroring = $state(false)
   let isConnecting = $state(false)
   let fps = $state(0)
   let totalFrames = $state(0)
-  let streamEngine = $state<'webcodecs' | 'mjpeg' | 'idle'>('idle')
+  let streamEngine = $state<StreamEngine>('idle')
   // Frame (stream) dimensions: drive the stage aspect ratio only. The stream
   // is capped by the resolution limit, so these are NOT touch coordinates.
   let detectedWidth = $state(1080)
@@ -81,26 +97,27 @@
   // characters arrive via compositionend/input here, not as plain keydowns
   // on window.
   let captureEl: HTMLTextAreaElement | null = $state(null)
-  let wsClient: WebSocketClient | null = null
-  let videoDecoder: any = null
-  let cachedSpsPps: Uint8Array | null = null
-  let isDecoderConfigured = false
-  let configuredCodec = ''
-  // Acceleration fallback tiers, probed with VideoDecoder.isConfigSupported.
-  // Some GPUs (e.g. NVIDIA on dual-graphics laptops) black-screen with
-  // prefer-hardware, so a decoder error steps down one tier and retries.
-  const accelTiers = ['prefer-hardware', 'no-preference', 'prefer-software'] as const
-  let accelTier = 0
-  let decoderGeneration = 0
-  let awaitingKeyframe = false
-  // Latest keyframe seen while the decoder was still configuring. The async
-  // isConfigSupported probe can outlast the first IDR; without buffering it,
-  // a static screen stays black until the encoder happens to send another.
-  let pendingKeyframe: { data: Uint8Array; pts: number } | null = null
 
-  let frameCounter = 0
+  let wsClient: WebSocketClient | null = null
   let fpsInterval: ReturnType<typeof setInterval> | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let reconnectAttempts = 0
+  let isManualStop = false
+  let isComponentDestroyed = false
+  let statusTerminalHandled = false
+  let frameCounter = 0
   let lastMoveTime = 0
+
+  const imeDeduplicator = new ImeDeduplicator(50)
+  const decoder = new ScrcpyDecoder({
+    onFrame: renderVideoFrame,
+    onCodecChange: (codec) => {
+      codecName = codec
+    },
+    onNeedKeyframe: () => {
+      requestKeyframe()
+    },
+  })
 
   // Dynamic Aspect Ratio calculated from stream resolution
   let aspectRatio = $derived(
@@ -135,167 +152,34 @@
   onMount(() => {
     window.addEventListener('keydown', handleGlobalKeyDown)
     document.addEventListener('fullscreenchange', handleFullscreenChange)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       cleanup()
     }
   })
 
-  onDestroy(() => {
-    cleanup()
-  })
-
   function cleanup() {
+    isComponentDestroyed = true
     window.removeEventListener('keydown', handleGlobalKeyDown)
     document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
     stopMirroring()
+    decoder.destroy()
   }
 
   function handleFullscreenChange() {
     isFullscreen = !!document.fullscreenElement
   }
 
-  // --- Helper: Parse H.264 SPS profile & level to RFC 6381 codec string ---
-  function parseH264Sps(nalData: Uint8Array): string | null {
-    let i = 0
-    while (i < nalData.length - 4) {
-      if (
-        (nalData[i] === 0 && nalData[i + 1] === 0 && nalData[i + 2] === 1) ||
-        (nalData[i] === 0 && nalData[i + 1] === 0 && nalData[i + 2] === 0 && nalData[i + 3] === 1)
-      ) {
-        const offset = nalData[i + 2] === 1 ? i + 3 : i + 4
-        const nalType = nalData[offset] & 0x1f
-        if (nalType === 7 && offset + 3 < nalData.length) {
-          const profileIdc = nalData[offset + 1]
-          const constraintFlags = nalData[offset + 2]
-          const levelIdc = nalData[offset + 3]
-          const toHex = (n: number) => n.toString(16).padStart(2, '0')
-          return `avc1.${toHex(profileIdc)}${toHex(constraintFlags)}${toHex(levelIdc)}`
-        }
-      }
-      i++
-    }
-    return null
-  }
-
-  // Helper: extract 64-bit big-endian PTS safely
-  function parsePts(view: DataView): number {
-    try {
-      return Number(view.getBigUint64(1, false))
-    } catch {
-      const hi = view.getUint32(1, false)
-      const lo = view.getUint32(5, false)
-      return hi * 4294967296 + lo
+  function handleVisibilityChange() {
+    if (document.visibilityState === 'visible' && isMirroring) {
+      requestKeyframe()
     }
   }
 
-  // --- WebCodecs Engine Initialization & Configuration ---
-  // Configures (or reconfigures) the decoder for the given codec string.
-  // Called when SPS/PPS arrives so the codec is the real one, and again
-  // whenever it changes (rotation, resolution switch). Acceleration is
-  // probed tier by tier instead of assuming prefer-hardware works.
-  async function initOrConfigureDecoder(codec: string) {
-    if (typeof window === 'undefined' || !('VideoDecoder' in window)) {
-      console.warn('[Scrcpy] Browser does not support WebCodecs VideoDecoder. Using fallback.')
-      return false
-    }
-    const targetCodec = codec || 'avc1.640033'
-    if (isDecoderConfigured && configuredCodec === targetCodec && videoDecoder?.state === 'configured') {
-      return true
-    }
-    const generation = ++decoderGeneration
-
-    try {
-      // Probe from the current tier downward for a supported configuration.
-      let chosen: (typeof accelTiers)[number] | null = null
-      for (let tier = accelTier; tier < accelTiers.length; tier++) {
-        try {
-          // @ts-ignore - VideoDecoder global
-          const support = await VideoDecoder.isConfigSupported({
-            codec: targetCodec,
-            optimizeForLatency: true,
-            hardwareAcceleration: accelTiers[tier],
-          })
-          if (generation !== decoderGeneration) return false
-          if (support?.supported) {
-            chosen = accelTiers[tier]
-            accelTier = tier
-            break
-          }
-        } catch {
-          // Probe failure counts as unsupported; try the next tier.
-        }
-      }
-      if (!chosen) {
-        // Nothing probed as supported; last resort is a plain software try.
-        chosen = 'prefer-software'
-        accelTier = accelTiers.length - 1
-      }
-
-      if (!videoDecoder || videoDecoder.state === 'closed') {
-        // @ts-ignore - VideoDecoder global
-        videoDecoder = new VideoDecoder({
-          output: (frame: any) => {
-            renderVideoFrame(frame)
-          },
-          error: (err: any) => {
-            console.error('[WebCodecs] Decoder error:', err)
-            handleDecoderFailure()
-          },
-        })
-      } else if (videoDecoder.state === 'configured') {
-        videoDecoder.reset()
-      }
-
-      videoDecoder.configure({
-        codec: targetCodec,
-        optimizeForLatency: true,
-        hardwareAcceleration: chosen,
-      })
-      isDecoderConfigured = true
-      configuredCodec = targetCodec
-      // A fresh decoder can only start from an IDR keyframe. If one arrived
-      // while the probe above was running, replay it now instead of waiting
-      // for the encoder to send another (a static screen may not).
-      awaitingKeyframe = true
-      if (pendingKeyframe) {
-        const { data, pts } = pendingKeyframe
-        pendingKeyframe = null
-        try {
-          // @ts-ignore - EncodedVideoChunk global
-          videoDecoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: pts, data }))
-          awaitingKeyframe = false
-        } catch (err) {
-          console.warn('[WebCodecs] Buffered keyframe decode failed:', err)
-        }
-      }
-      console.info(`[WebCodecs] Decoder configured: ${targetCodec} (${chosen})`)
-      return true
-    } catch (err) {
-      console.warn('[WebCodecs] Configuration error:', err)
-      handleDecoderFailure()
-      return false
-    }
-  }
-
-  // Step down one acceleration tier and reconfigure after a decoder error,
-  // instead of leaving a permanently black screen.
-  function handleDecoderFailure() {
-    isDecoderConfigured = false
-    configuredCodec = ''
-    if (videoDecoder && videoDecoder.state !== 'closed') {
-      try {
-        videoDecoder.close()
-      } catch {}
-      videoDecoder = null
-    }
-    if (accelTier < accelTiers.length - 1) {
-      accelTier++
-      console.warn(`[WebCodecs] Retrying decoder with ${accelTiers[accelTier]}`)
-      void initOrConfigureDecoder(codecName)
-    } else {
-      console.error('[WebCodecs] All decoder acceleration tiers failed.')
-    }
+  function requestKeyframe() {
+    sendEvent({ action: 'request_keyframe' })
   }
 
   // Render decoded video frame to canvas
@@ -336,29 +220,86 @@
     }
   }
 
-  // --- WebSocket Stream Lifecycle ---
-  function startMirroring() {
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+  function cancelReconnect() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  function scheduleReconnect() {
+    if (isManualStop || isComponentDestroyed || reconnectTimer !== null) {
+      return
+    }
+    if (reconnectAttempts >= RECONNECT_BACKOFF_MS.length) {
+      reconnectAttempts = 0
+      isPhysicalScreenOff = false
+      toastStore.error($LL.scrcpy.toasts.lost(), $LL.scrcpy.toasts.lostTitle())
       return
     }
 
-    stopMirroring()
+    const delay = RECONNECT_BACKOFF_MS[reconnectAttempts]
+    reconnectAttempts++
+    isConnecting = true
+    console.info(`[Scrcpy] Reconnecting in ${delay}ms (attempt ${reconnectAttempts}/${RECONNECT_BACKOFF_MS.length})`)
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (!isManualStop && !isComponentDestroyed) {
+        startMirroring()
+      }
+    }, delay)
+  }
+
+  function teardownSession() {
+    if (wsClient) {
+      wsClient.disconnect()
+      wsClient = null
+    }
+
+    decoder.reset()
+
+    if (fpsInterval) {
+      clearInterval(fpsInterval)
+      fpsInterval = null
+    }
+
+    imeDeduplicator.reset()
+    isMirroring = false
+    isConnecting = false
+    fps = 0
+    streamEngine = 'idle'
+  }
+
+  // --- WebSocket Stream Lifecycle ---
+  function startMirroring() {
+    if (
+      wsClient &&
+      (wsClient.readyState === WebSocket.OPEN ||
+        wsClient.readyState === WebSocket.CONNECTING)
+    ) {
+      return
+    }
+
+    cancelReconnect()
+    isManualStop = false
+    statusTerminalHandled = false
+    teardownSession()
+
     isConnecting = true
     totalFrames = 0
     frameCounter = 0
     fps = 0
     settingsChanged = false
 
-    const queryParams = new URLSearchParams({
-      max_size: maxSize.toString(),
-      bit_rate: bitRate.toString(),
-      max_fps: maxFps.toString(),
-      display_id: displayId.toString(),
-      stay_awake: stayAwake ? 'true' : 'false',
-      screen_off: turnScreenOff ? 'true' : 'false',
+    const path = buildScrcpyWsPath({
+      maxSize,
+      bitRate,
+      maxFps,
+      displayId,
+      stayAwake,
+      turnScreenOff,
     })
-
-    const path = `/api/scrcpy/ws?${queryParams.toString()}`
 
     try {
       wsClient = new WebSocketClient({
@@ -366,11 +307,11 @@
         autoReconnect: false,
         binaryType: 'arraybuffer',
         onOpen: () => {
+          reconnectAttempts = 0
           isConnecting = false
           isMirroring = true
           streamEngine = 'webcodecs'
-          // Decoder is configured when the SPS/PPS config packet arrives,
-          // so it gets the real codec instead of a guessed default.
+          isPhysicalScreenOff = turnScreenOff
 
           // Start 1-second FPS ticker
           if (fpsInterval) clearInterval(fpsInterval)
@@ -385,51 +326,90 @@
           handleIncomingMessage(data)
         },
         onClose: () => {
-          stopMirroring()
+          if (statusTerminalHandled) {
+            statusTerminalHandled = false
+            return
+          }
+          teardownSession()
+          if (!isManualStop && !isComponentDestroyed) {
+            scheduleReconnect()
+          } else {
+            isPhysicalScreenOff = false
+          }
         },
-        onError: () => {
-          stopMirroring()
-          toastStore.error($LL.scrcpy.toasts.lost(), $LL.scrcpy.toasts.lostTitle())
+        onError: (err) => {
+          console.warn('[Scrcpy] WebSocket error:', err)
         },
       })
 
       wsClient.connect()
     } catch (err) {
       console.error('[Scrcpy] Connect failed:', err)
-      stopMirroring()
+      teardownSession()
+      if (!isManualStop && !isComponentDestroyed) {
+        scheduleReconnect()
+      }
     }
   }
 
+  function stopMirroring() {
+    isManualStop = true
+    cancelReconnect()
+    reconnectAttempts = 0
+    statusTerminalHandled = false
+    teardownSession()
+    isPhysicalScreenOff = false
+  }
+
+  function restartMirroring() {
+    stopMirroring()
+    startMirroring()
+  }
+
   function handleIncomingMessage(data: string | ArrayBuffer | Blob) {
-    // 1. Text Message: Metadata JSON
+    // 1. Text Message: Metadata or Status JSON
     if (typeof data === 'string') {
       try {
-        const meta = JSON.parse(data)
-        if (meta.type === 'metadata') {
-          if (meta.width) deviceWidth = meta.width
-          if (meta.height) deviceHeight = meta.height
-          if (meta.videoWidth) streamWidth = meta.videoWidth
-          if (meta.videoHeight) streamHeight = meta.videoHeight
-          if (meta.engine === 'mjpeg') {
-            streamEngine = 'mjpeg'
-          } else {
-            streamEngine = 'webcodecs'
+        const parsed: unknown = JSON.parse(data)
+        if (isValidMetadata(parsed)) {
+          if (parsed.width) deviceWidth = parsed.width
+          if (parsed.height) deviceHeight = parsed.height
+          if (parsed.videoWidth) streamWidth = parsed.videoWidth
+          if (parsed.videoHeight) streamHeight = parsed.videoHeight
+          streamEngine = parsed.engine === 'mjpeg' ? 'mjpeg' : 'webcodecs'
+          if (parsed.codec) {
+            codecName = parsed.codec
+            decoder.setCodecName(parsed.codec)
           }
-          if (meta.codec) {
-            codecName = meta.codec
-          }
-          if (meta.encoder) {
-            hardwareEncoderName = meta.encoder
+          if (parsed.encoder) {
+            hardwareEncoderName = parsed.encoder
           }
           if (canvasEl) {
-            canvasEl.width = meta.videoWidth || meta.width
-            canvasEl.height = meta.videoHeight || meta.height
+            canvasEl.width = parsed.videoWidth || parsed.width || canvasEl.width
+            canvasEl.height = parsed.videoHeight || parsed.height || canvasEl.height
           }
-          if (meta.videoWidth) detectedWidth = meta.videoWidth
-          if (meta.videoHeight) detectedHeight = meta.videoHeight
+          if (parsed.videoWidth) detectedWidth = parsed.videoWidth
+          if (parsed.videoHeight) detectedHeight = parsed.videoHeight
+        } else if (isStatusMessage(parsed)) {
+          if (parsed.state === 'replaced') {
+            statusTerminalHandled = true
+            stopMirroring()
+            toastStore.warning(
+              parsed.reason || 'Stream session was replaced by another browser tab.',
+              $LL.scrcpy.title()
+            )
+          } else if (parsed.state === 'stopped' || parsed.state === 'error') {
+            statusTerminalHandled = true
+            teardownSession()
+            if (!isManualStop && !isComponentDestroyed) {
+              scheduleReconnect()
+            } else {
+              isPhysicalScreenOff = false
+            }
+          }
         }
       } catch (err) {
-        console.warn('[Scrcpy] Malformed metadata JSON:', err)
+        console.warn('[Scrcpy] Malformed control JSON:', err)
       }
       return
     }
@@ -439,80 +419,19 @@
       const u8 = new Uint8Array(data)
       if (u8.length === 0) return
 
-      // Fallback check: JPEG SOI (0xFF, 0xD8) or engine is mjpeg
-      if (streamEngine === 'mjpeg' || (u8.length > 2 && u8[0] === 0xff && u8[1] === 0xd8)) {
+      if (streamEngine === 'mjpeg' || isJpegData(u8)) {
         streamEngine = 'mjpeg'
         renderJpegFallback(data)
         return
       }
 
-      // H.264 WebCodecs packet format:
-      // [0]: Flag (2 = Config SPS/PPS, 1 = Keyframe, 0 = Delta)
-      // [1..8]: PTS (uint64 big-endian)
-      // [9..]: NAL bytes
-      if (u8.length < 9) return
-      const flag = u8[0]
-      const view = new DataView(data)
-      const pts = parsePts(view)
-      const nalData = u8.subarray(9)
+      const packet = parseBinaryPacket(data)
+      if (!packet) return
 
-      if (flag === 2) {
-        // CONFIG packet (SPS/PPS)
-        cachedSpsPps = nalData
-        const detectedCodec = parseH264Sps(nalData)
-        if (detectedCodec && detectedCodec !== codecName) {
-          codecName = detectedCodec
-          // A keyframe buffered from the previous codec/shape is stale.
-          pendingKeyframe = null
-        }
-        void initOrConfigureDecoder(codecName)
-        return
-      }
-
-      if (flag === 1 || flag === 0) {
-        // Assemble NAL chunk. Prepend SPS/PPS if this is an IDR keyframe
-        let chunkData: Uint8Array
-        if (flag === 1 && cachedSpsPps && cachedSpsPps.length > 0) {
-          chunkData = new Uint8Array(cachedSpsPps.length + nalData.length)
-          chunkData.set(cachedSpsPps, 0)
-          chunkData.set(nalData, cachedSpsPps.length)
-        } else {
-          chunkData = nalData
-        }
-
-        if (!videoDecoder || videoDecoder.state !== 'configured') {
-          // Decoder still probing/configuring: keep the keyframe for replay
-          // instead of dropping the only IDR a static screen may send.
-          if (flag === 1) {
-            pendingKeyframe = { data: chunkData.slice(), pts }
-          }
-          void initOrConfigureDecoder(codecName)
-          return
-        }
-        if (awaitingKeyframe && flag !== 1) {
-          return
-        }
-        if (flag === 1) {
-          awaitingKeyframe = false
-          // Keep the latest keyframe so a decoder-error tier retry can
-          // restart decoding immediately instead of waiting for a new IDR.
-          pendingKeyframe = { data: chunkData.slice(), pts }
-        }
-
-        try {
-          // @ts-ignore - EncodedVideoChunk global
-          const chunk = new EncodedVideoChunk({
-            type: flag === 1 ? 'key' : 'delta',
-            timestamp: pts,
-            data: chunkData,
-          })
-
-          if (videoDecoder && videoDecoder.state === 'configured') {
-            videoDecoder.decode(chunk)
-          }
-        } catch (err) {
-          console.warn('[WebCodecs] Error decoding chunk:', err)
-        }
+      if (packet.flag === 2) {
+        decoder.handleConfig(packet.nalData)
+      } else if (packet.flag === 0 || packet.flag === 1) {
+        decoder.handleFrame(packet.flag, packet.pts, packet.nalData)
       }
     } else if (data instanceof Blob) {
       renderJpegFallback(data)
@@ -544,39 +463,6 @@
     }
   }
 
-  function stopMirroring() {
-    if (wsClient) {
-      wsClient.disconnect()
-      wsClient = null
-    }
-
-    if (videoDecoder) {
-      try {
-        if (videoDecoder.state !== 'closed') {
-          videoDecoder.close()
-        }
-      } catch {}
-      videoDecoder = null
-    }
-
-    if (fpsInterval) {
-      clearInterval(fpsInterval)
-      fpsInterval = null
-    }
-
-    isDecoderConfigured = false
-    configuredCodec = ''
-    accelTier = 0
-    decoderGeneration++
-    awaitingKeyframe = false
-    pendingKeyframe = null
-    cachedSpsPps = null
-    isMirroring = false
-    isConnecting = false
-    fps = 0
-    streamEngine = 'idle'
-  }
-
   // --- Remote Input & Control Events ---
   function sendEvent(evt: Record<string, unknown>) {
     if (wsClient && wsClient.readyState === WebSocket.OPEN) {
@@ -600,52 +486,15 @@
     toastStore.success($LL.scrcpy.toasts.quickSent({ text: str }), $LL.scrcpy.toasts.quickSentTitle())
   }
 
-  // --- Dynamic Canvas Coordinate Mapping ---
-  function getCanvasCoordinates(e: PointerEvent): { x: number; y: number } {
-    if (!canvasEl) return { x: 0, y: 0 }
-    const rect = canvasEl.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 }
-
-    // Touch coordinates live in physical display space, not stream space:
-    // the stream is capped by the resolution limit (e.g. a 2400x1080
-    // landscape display streams at 1280x576), so mapping clicks onto frame
-    // dimensions compresses touches toward the top-left. Orient the device
-    // dimensions to match the current frame.
-    const frameW = detectedWidth || 1080
-    const frameH = detectedHeight || 2400
-    const frameLandscape = frameW > frameH
-    const deviceLandscape = deviceWidth > deviceHeight
-    const devW = frameLandscape === deviceLandscape ? deviceWidth : deviceHeight
-    const devH = frameLandscape === deviceLandscape ? deviceHeight : deviceWidth
-
-    // Compute exact rendered video area within canvas (handling any letterbox / aspect-ratio offsets)
-    const containerAspect = rect.width / rect.height
-    const screenAspect = frameW / frameH
-
-    let renderW = rect.width
-    let renderH = rect.height
-    let offsetX = 0
-    let offsetY = 0
-
-    if (containerAspect > screenAspect) {
-      // Container is wider than phone aspect ratio: letterbox on left and right
-      renderW = rect.height * screenAspect
-      offsetX = (rect.width - renderW) / 2
-    } else {
-      // Container is taller than phone aspect ratio: letterbox on top and bottom
-      renderH = rect.width / screenAspect
-      offsetY = (rect.height - renderH) / 2
-    }
-
-    const clickX = e.clientX - rect.left - offsetX
-    const clickY = e.clientY - rect.top - offsetY
-
-    const clampedX = Math.max(0, Math.min(clickX, renderW))
-    const clampedY = Math.max(0, Math.min(clickY, renderH))
-
-    const x = Math.round((clampedX / renderW) * devW)
-    const y = Math.round((clampedY / renderH) * devH)
-    return { x, y }
+  function getPointerCoords(e: PointerEvent): { x: number; y: number } {
+    return getCanvasCoordinates(
+      e,
+      canvasEl,
+      deviceWidth,
+      deviceHeight,
+      detectedWidth,
+      detectedHeight
+    )
   }
 
   function handlePointerDown(e: PointerEvent) {
@@ -653,7 +502,7 @@
     try {
       canvasEl.setPointerCapture(e.pointerId)
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'down', x, y, pointerId: e.pointerId })
     // Canvas clicks steal focus from the capture textarea; take it back so
     // IME composition keeps working after tapping the screen.
@@ -668,7 +517,7 @@
     if (now - lastMoveTime < 14) return // Rate-limit to ~70Hz for smooth WS transfer
     lastMoveTime = now
 
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'move', x, y, pointerId: e.pointerId })
   }
 
@@ -679,7 +528,7 @@
         canvasEl.releasePointerCapture(e.pointerId)
       }
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
+    const { x, y } = getPointerCoords(e)
     sendEvent({ action: 'up', x, y, pointerId: e.pointerId })
   }
 
@@ -690,82 +539,65 @@
         canvasEl.releasePointerCapture(e.pointerId)
       }
     } catch {}
-    const { x, y } = getCanvasCoordinates(e)
-    sendEvent({ action: 'up', x, y, pointerId: e.pointerId })
+    const { x, y } = getPointerCoords(e)
+    sendEvent({ action: 'cancel', x, y, pointerId: e.pointerId })
   }
 
   // --- Physical Keyboard Interceptor ---
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (!isMirroring || !isKeyboardActive) return
-
-    // Let the PC IME compose (e.g. Vietnamese Telex) inside the capture
-    // textarea; committed text arrives via compositionend/input.
-    if (e.isComposing || e.key === 'Process') return
-
-    const target = e.target as HTMLElement | null
-    const inCapture = !!captureEl && target === captureEl
-    // Never capture when typing inside other form fields
+    // Let the user type normally in the webui text box (ignore the hidden capture textarea).
+    const active = document.activeElement
     if (
-      !inCapture &&
-      target &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable)
+      active &&
+      active !== captureEl &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
     ) {
       return
     }
+    // Wait for IME composition to commit before handling keys like Enter/Backspace.
+    if (e.isComposing || e.keyCode === 229) return
 
-    const keycodeMap: Record<string, number> = {
-      Backspace: 67,
-      Enter: 66,
-      Tab: 61,
-      Escape: 4, // Back
-      ArrowUp: 19,
-      ArrowDown: 20,
-      ArrowLeft: 21,
-      ArrowRight: 22,
-      Home: 3,
-      Delete: 112,
+    // Skip modifiers alone
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return
+
+    if (e.ctrlKey && e.key.toLowerCase() === 'c') {
+      return // Allow copy
     }
 
-    if (e.key in keycodeMap) {
+    const mappedKey = KEYBOARD_KEYCODE_MAP[e.key]
+    if (mappedKey) {
       e.preventDefault()
-      sendNavKey('key', keycodeMap[e.key])
+      sendNavKey('key', mappedKey)
       return
     }
 
-    if (e.key === ' ' || e.code === 'Space') {
-      e.preventDefault()
-      sendNavKey('key', 62)
-      return
-    }
-
-    // Printable characters. Inside the capture textarea they are delivered
-    // by input/compositionend instead, so only handle them here when focus
-    // is elsewhere (capture surface lost focus).
-    if (!inCapture && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Printable characters flow through the hidden capture textarea so IME
+    // composition works; only handle them here if it lost focus.
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      if (active === captureEl) return
       e.preventDefault()
       sendEvent({ action: 'text', text: e.key })
     }
   }
 
-  // Committed text from the capture textarea: plain typing and IME
-  // composition results (Vietnamese diacritics included) both land here.
-  function handleCaptureInput(e: Event) {
+  function handleCaptureCompositionEnd(e: CompositionEvent) {
     const el = e.target as HTMLTextAreaElement
-    if ((e as InputEvent).isComposing) return
-    const text = el.value
+    const text = e.data
     el.value = ''
-    if (text) {
+    if (text && isMirroring && isKeyboardActive) {
+      imeDeduplicator.recordCompositionEnd(text)
       sendEvent({ action: 'text', text })
     }
   }
 
-  function handleCaptureCompositionEnd(e: CompositionEvent) {
+  function handleCaptureInput(e: Event) {
+    if (!isMirroring || !isKeyboardActive) return
+    if (!(e instanceof InputEvent) || e.isComposing) return
     const el = e.target as HTMLTextAreaElement
     const text = e.data || el.value
     el.value = ''
-    if (text) {
+    if (text && !imeDeduplicator.shouldSkipInput(text)) {
       sendEvent({ action: 'text', text })
     }
   }
@@ -945,7 +777,7 @@
           <Zap class="w-4 h-4 text-amber-400 shrink-0" />
           <span>{$LL.scrcpy.settingsChanged()}</span>
         </div>
-        <Button variant="outline" size="sm" class="border-amber-700 hover:bg-amber-900/40 text-amber-200" onclick={startMirroring}>
+        <Button variant="outline" size="sm" class="border-amber-700 hover:bg-amber-900/40 text-amber-200" onclick={restartMirroring}>
           <RefreshCw class="w-3 h-3 mr-1" />
           <span>{$LL.scrcpy.restart()}</span>
         </Button>
