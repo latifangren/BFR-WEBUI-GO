@@ -257,3 +257,41 @@ func TestReaperStaleGenerationDoesNotClearNewerSession(t *testing.T) {
 		t.Fatalf("expected gen2 reaper done channel to be closed after StopTunnel")
 	}
 }
+
+func TestReaperKillsGrandchildProcessGroup(t *testing.T) {
+	t.Setenv("BFR_DATA_DIR", t.TempDir())
+	m := newManager()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	// Spawn a background grandchild inheriting stdout/stderr; without Setpgid +
+	// process-group kill, outputWG.Wait() would block until sleep exits.
+	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 30 & wait")
+
+	m.mu.Lock()
+	m.activeEngine = "cloudflare"
+	err := m.launchProcess(cmd, cancel, reURL, "Cloudflare", "Started parent+grandchild")
+	done := m.cmdDone
+	m.mu.Unlock()
+	if err != nil {
+		cancel()
+		t.Fatalf("launchProcess failed: %v", err)
+	}
+
+	// Give sh a moment to fork the sleep grandchild.
+	time.Sleep(100 * time.Millisecond)
+
+	start := time.Now()
+	if err := m.StopTunnel(); err != nil {
+		t.Fatalf("StopTunnel failed: %v", err)
+	}
+	elapsed := time.Since(start)
+
+	select {
+	case <-done:
+	default:
+		t.Fatalf("expected StopTunnel to wait for reaper done channel to close")
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("StopTunnel took too long (%v); grandchild process group may have survived", elapsed)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"bfr-webui-go/internal/config"
@@ -163,6 +164,12 @@ func (m *Manager) launchProcess(cmd *exec.Cmd, cancel context.CancelFunc, urlPat
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return fmt.Errorf("failed creating %s stderr pipe: %w", strings.ToLower(label), err)
+	}
+
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	} else {
+		cmd.SysProcAttr.Setpgid = true
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -392,7 +399,11 @@ func (m *Manager) StopTunnel() error {
 	}
 
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+		// Kill the whole process group so grandchildren inheriting stdout/stderr
+		// are terminated before the reaper waits on outputWG and cmd.Wait().
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			_ = cmd.Process.Kill()
+		}
 	}
 
 	if done != nil {
@@ -419,7 +430,14 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 	_ = m.StopTunnel()
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	muHeld := true
+	unlock := func() {
+		if muHeld {
+			m.mu.Unlock()
+			muHeld = false
+		}
+	}
+	defer unlock()
 
 	binPath := FindBinary(cfg.Engine)
 	if binPath == "" {
@@ -428,14 +446,22 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	m.gen++
+	startGen := m.gen
 	m.cmdCancel = cancel
 	m.activeEngine = cfg.Engine
 	started := false
 	defer func() {
 		if !started {
 			cancel()
-			m.cmdCancel = nil
-			m.activeEngine = ""
+			if !muHeld {
+				m.mu.Lock()
+				muHeld = true
+			}
+			if m.gen == startGen {
+				m.cmdCancel = nil
+				m.activeEngine = ""
+			}
 		}
 	}()
 
@@ -463,19 +489,27 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 		if cfg.TailscaleAuthKey != "" {
 			cmdStr = fmt.Sprintf("%s up --authkey %s", shellSingleQuote(binPath), shellSingleQuote(cfg.TailscaleAuthKey))
 		}
+		ipCmdStr := fmt.Sprintf("%s ip -4", shellSingleQuote(binPath))
 
+		// Release m.mu during synchronous su calls so GetStatus/StopTunnel never block.
+		unlock()
 		out, err := config.ExecSuTimeout(15*time.Second, cmdStr)
 		if err != nil {
 			return fmt.Errorf("failed starting Tailscale: %v, output: %s", err, string(out))
 		}
+		ipOut, ipErr := config.ExecSuTimeout(5*time.Second, ipCmdStr)
 
+		m.mu.Lock()
+		muHeld = true
+		if m.gen != startGen {
+			// StopTunnel ran while su commands were in flight; leave stopped state intact.
+			started = true
+			return nil
+		}
 		m.active = true
 		started = true
 		m.log("Tailscale connected successfully")
-
-		// Query Tailscale IPv4 address
-		ipOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s ip -4", shellSingleQuote(binPath)))
-		if err == nil {
+		if ipErr == nil {
 			m.ipAddress = strings.TrimSpace(string(ipOut))
 		}
 
@@ -484,18 +518,26 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 			return err
 		}
 
-		out, err := config.ExecSuTimeout(15*time.Second, fmt.Sprintf("%s join %s", shellSingleQuote(binPath), shellSingleQuote(cfg.ZeroTierNetworkID)))
+		joinCmdStr := fmt.Sprintf("%s join %s", shellSingleQuote(binPath), shellSingleQuote(cfg.ZeroTierNetworkID))
+		listCmdStr := fmt.Sprintf("%s listnetworks", shellSingleQuote(binPath))
+
+		unlock()
+		out, err := config.ExecSuTimeout(15*time.Second, joinCmdStr)
 		if err != nil {
 			return fmt.Errorf("failed joining ZeroTier network: %v, output: %s", err, string(out))
 		}
+		listOut, listErr := config.ExecSuTimeout(5*time.Second, listCmdStr)
 
+		m.mu.Lock()
+		muHeld = true
+		if m.gen != startGen {
+			started = true
+			return nil
+		}
 		m.active = true
 		started = true
 		m.log(fmt.Sprintf("ZeroTier joined network %s", cfg.ZeroTierNetworkID))
-
-		// Query assigned ZeroTier IP
-		listOut, err := config.ExecSuTimeout(5*time.Second, fmt.Sprintf("%s listnetworks", shellSingleQuote(binPath)))
-		if err == nil {
+		if listErr == nil {
 			fields := strings.Fields(string(listOut))
 			for _, f := range fields {
 				if ip := net.ParseIP(strings.Split(f, "/")[0]); ip != nil {
@@ -507,7 +549,14 @@ func (m *Manager) StartTunnel(cfg TunnelConfig) error {
 
 	case "ngrok":
 		if cfg.NgrokAuthToken != "" {
+			unlock()
 			_ = exec.CommandContext(ctx, binPath, "config", "add-authtoken", cfg.NgrokAuthToken).Run()
+			m.mu.Lock()
+			muHeld = true
+			if m.gen != startGen {
+				started = true
+				return nil
+			}
 		}
 		cmd := exec.CommandContext(ctx, binPath, "http", "80", "--log=stdout")
 		if err := m.launchProcess(cmd, cancel, reNgrokURL, "Ngrok", fmt.Sprintf("Started Ngrok Tunnel (%s)", binPath)); err != nil {
